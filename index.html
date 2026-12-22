@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Himalayan Scramble</title>
+<meta name="claude:search" content="A 3D air-combat flight simulator that runs in the browser. Fly a Tejas Mk1A or Rafale from Leh over real Ladakh terrain: take off, follow AWACS vectors, intercept two bandits and land on an offset approach. Has a HUD cockpit, MFDs, chase, weapon and targeting-pod cameras, a tactical map, radio calls and replay. Similar to a combat flight sim or jet game.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&family=Saira:wght@400;500;600;700&family=Saira+Stencil+One&display=swap">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="stage">
+  <canvas id="gl"></canvas><canvas id="map" hidden></canvas><canvas id="hud"></canvas><div id="vig"></div><div id="look"></div>
+  <div id="mfds" hidden></div>
+</div>
+<div id="flight" hidden>
+  <p id="obj" aria-live="polite"></p>
+  <div id="radio" aria-live="polite"></div>
+  <div id="views" role="toolbar" aria-label="Camera views"></div>
+  <div id="orders" hidden><h2>Sector orders</h2><p id="ordtext"></p><div id="ordbtns"></div></div>
+  <div id="touch" hidden><div id="thr"><i></i><b>THR</b></div><div id="tbtns"></div><div id="stickpad"><i></i></div></div>
+</div>
+<div id="replaybar" hidden><button id="rplay">Pause</button><input id="rseek" type="range" min="0" max="1000" value="0" aria-label="Replay position"><span id="rtime"></span><button id="rspeed">×1</button><button id="rcsv">Copy telemetry</button><button id="rexit">Exit replay</button></div>
+<main id="menu">
+  <section class="top"><h1>Himalayan Scramble</h1><p id="tag">Fly the intercept from Leh, over real Ladakh terrain.</p></section>
+  <section class="low" id="setup">
+    <fieldset id="f-mode"><legend>Sortie</legend></fieldset>
+    <fieldset id="f-airframe"><legend>Aircraft</legend></fieldset>
+    <div class="row"><label>Stores <select id="s-loadout"></select></label><label>Opposition <select id="s-difficulty"></select></label><label>Light <select id="s-time"></select></label></div>
+    <button id="go" disabled><span id="golabel">Loading terrain</span></button>
+    <div class="row links"><button id="b-keys">Controls</button><button id="b-replay" hidden>Last replay</button><button id="b-set">Settings</button></div>
+    <p id="log"></p>
+  </section>
+</main>
+<dialog id="dlg"><div id="dlgbody"></div></dialog>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

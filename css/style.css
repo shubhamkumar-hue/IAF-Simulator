@@ -1,0 +1,43 @@
+/* Palette lifted from the aircraft: livery blue-grey, belly grey, roundel orange, rescue yellow, white stencil. */
+:root{color-scheme:dark;--top:#34454f;--deep:#22313a;--belly:#a3aeab;--ink:#10191e;--white:#f3f5f1;--orange:#ec6a28;--yellow:#f0c419;--red:#c8232c;--green:#1c8048}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%;margin:0;overflow:hidden;background:#1d4450;color:var(--white);font:16px/1.45 Saira,"Segoe UI",sans-serif}
+#stage,#stage>*{position:absolute;inset:0;width:100%;height:100%}
+#stage #hud,#stage #vig,#stage #mfds{pointer-events:none}#look{touch-action:none;cursor:crosshair}#gl.flir{filter:grayscale(1) contrast(1.35) brightness(1.05)}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer;min-height:44px;border:0}
+:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+h1{font:400 clamp(34px,4.6vw,52px)/1 "Saira Stencil One",Saira,sans-serif;margin:0}h2{font-size:20px;margin:0 0 6px;font-weight:700}
+#menu{position:absolute;left:clamp(0px,3vw,48px);top:50%;transform:translateY(-50%);width:min(452px,100%);max-height:100%;overflow:auto;border-radius:6px;box-shadow:0 18px 60px rgba(6,20,26,.45)}
+#menu.hide{display:none}.top{background:var(--top);padding:18px 26px 14px}.top p{margin:8px 0 0;color:#d6dedd}
+.low{background:var(--belly);color:var(--ink);padding:18px 26px 20px}
+fieldset{border:0;padding:0;margin:0 0 14px;display:grid;gap:6px}legend{font-weight:700;padding:0;margin-bottom:6px}#f-airframe,#f-mode{grid-template-columns:1fr 1fr}#f-mode legend,#f-airframe legend{grid-column:1/-1}
+.opt{position:relative;display:block;cursor:pointer}.opt input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.opt span{display:block;padding:8px 12px;background:#bac3c0;border-radius:4px;min-height:44px}.opt b{display:block;font-weight:600}.opt small{display:block;font-size:13px;line-height:1.3;color:#27343b}
+.opt input:checked+span{background:var(--deep);color:var(--white)}.opt input:checked+span small{color:#cbd6d5}.opt input:focus-visible+span{outline:3px solid var(--yellow);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}.row label{flex:1 1 112px;font-size:14px;font-weight:600}select{display:block;width:100%;height:44px;margin-top:4px;padding:0 8px;background:#bac3c0;border:0;border-radius:4px;color:var(--ink);font-size:16px}
+/* the rescue arrow */
+#go{display:block;width:100%;height:68px;margin:12px 0 10px;background:var(--yellow);color:var(--ink);font:400 25px/1 "Saira Stencil One",Saira,sans-serif;clip-path:polygon(0 17%,84% 17%,84% 0,100% 50%,84% 100%,84% 83%,0 83%);padding-right:8%}
+#go:hover:not(:disabled){background:#ffd83b}#go:disabled{background:#d8c98a;cursor:progress}
+.links button{flex:1;background:#8c9896;border-radius:4px;font-weight:600;color:var(--ink)}.links button:hover{background:#7f8c8a}#log{margin:10px 0 0;font-size:14px}#log:empty{display:none}
+#flight{position:absolute;inset:0;pointer-events:none}#flight>*{pointer-events:auto}
+#obj{position:absolute;left:16px;top:12px;margin:0;max-width:min(400px,calc(50vw - 24px));padding:7px 12px;background:rgba(34,49,58,.82);border-left:0;border-radius:4px;font-weight:500;font-size:15px;pointer-events:none}
+#radio{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);width:min(680px,92vw);text-align:center;pointer-events:none}
+#radio p{display:table;margin:4px auto 0;padding:4px 12px;background:rgba(16,25,30,.78);border-radius:4px;transition:opacity .4s}#radio b{color:#ffcf8a;font-weight:600;margin-right:6px}#radio p.old{opacity:.55}
+#views{position:absolute;right:12px;top:12px;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px;max-width:min(430px,46vw)}
+#views button{min-height:32px;padding:2px 10px;background:rgba(34,49,58,.75);border-radius:4px;font-size:13px;font-weight:500}#views button[aria-pressed=true]{background:var(--white);color:var(--ink)}
+#mfds canvas{position:absolute;bottom:14px;width:min(25vh,21vw);height:min(25vh,21vw);border:5px solid #2a353b;border-radius:8px;opacity:.94}#mfds canvas:first-child{left:14px}#mfds canvas:last-child{right:14px}
+#orders{position:absolute;right:12px;top:98px;width:min(300px,calc(100vw - 24px));padding:14px 16px;background:var(--deep);border-radius:6px}#orders p{margin:0 0 10px;font-size:14px;color:#d6dedd}#ordbtns{display:grid;grid-template-columns:1fr 1fr;gap:6px}#ordbtns button{background:var(--belly);color:var(--ink);border-radius:4px;font-weight:600;font-size:14px;padding:4px 6px}
+#replaybar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:var(--deep)}#replaybar button{padding:4px 14px;background:var(--belly);color:var(--ink);border-radius:4px;font-weight:600}#rseek{flex:1 1 200px;accent-color:var(--orange);height:44px}
+dialog{border:0;border-radius:6px;padding:0;background:var(--belly);color:var(--ink);width:min(720px,94vw);max-height:92vh;overflow:auto}dialog::backdrop{background:rgba(10,24,30,.6)}#dlgbody>header{background:var(--top);color:var(--white);padding:16px 24px}#dlgbody>header h2{font:400 30px/1.05 "Saira Stencil One",Saira,sans-serif;margin:0}#dlgbody>header p{margin:4px 0 0}#dlgbody>div{padding:16px 24px 22px}
+.keys{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:6px 28px}.keys h3{margin:8px 0 4px;font-size:16px}.keys dl{margin:0;display:grid;grid-template-columns:92px 1fr;gap:3px 10px;font-size:15px}.keys dt{font-weight:700}.keys dd{margin:0}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.btns button{flex:1 1 130px;padding:6px 14px;background:var(--deep);color:var(--white);border-radius:4px;font-weight:600}.btns button.main{background:var(--yellow);color:var(--ink)}
+.score{display:flex;align-items:baseline;gap:14px}.score b{font:400 64px/1 "Saira Stencil One",Saira,sans-serif}.item{margin-top:10px}.item div{display:flex;justify-content:space-between;font-weight:600}.item i{display:block;height:9px;background:#84908d;border-radius:2px;overflow:hidden}.item i::before{content:"";display:block;height:100%;width:var(--v);background:var(--green)}.item small{font-size:14px}
+.set{display:grid;gap:12px}.set label{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;font-weight:600}.set input[type=range]{width:55%;accent-color:var(--orange)}.set input[type=checkbox]{width:24px;height:24px;accent-color:var(--green)}.set select{width:55%}
+#touch{position:absolute;inset:0;pointer-events:none!important}#touch>*{pointer-events:auto;position:absolute;touch-action:none;user-select:none;-webkit-user-select:none}
+#stickpad{right:18px;bottom:24px;width:132px;height:132px;border-radius:50%;background:rgba(34,49,58,.5);border:2px solid rgba(243,245,241,.5)}#stickpad i{position:absolute;left:41px;top:41px;width:50px;height:50px;border-radius:50%;background:var(--white);opacity:.85}
+#thr{left:14px;bottom:24px;width:52px;height:170px;background:rgba(34,49,58,.6);border-radius:6px;overflow:hidden}#thr i{position:absolute;left:0;right:0;bottom:0;background:var(--orange)}#thr b{position:absolute;bottom:4px;width:100%;text-align:center;font-size:13px}
+#tbtns{left:74px;right:160px;bottom:24px;display:flex;flex-wrap:wrap-reverse;gap:5px}#tbtns button{flex:1 0 52px;background:rgba(34,49,58,.8);border-radius:4px;font-size:13px;font-weight:600;padding:0 3px}
+@media(max-width:760px){#menu{left:0;top:auto;bottom:0;transform:none;width:100%;max-height:74%;border-radius:0}.top{padding:14px 18px 10px}.low{padding:12px 18px 14px}#views{max-width:52vw}#views button{padding:2px 7px}#mfds canvas{display:none}#obj{font-size:13px;max-width:44vw}#radio{bottom:236px;font-size:14px}.links button{padding:0 4px}}
+@media(max-width:760px),(max-height:640px){#go{position:sticky;bottom:0;z-index:1}}
+.tch #radio{bottom:auto;top:158px}@media(max-width:760px){.tch #tbtns{left:14px;right:14px;bottom:164px;flex-wrap:wrap}.tch #tbtns button{flex:1 0 17%;min-height:44px}.tch #thr{height:132px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
