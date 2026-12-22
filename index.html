@@ -10,7 +10,7 @@
 </head>
 <body>
 <div id="stage">
-  <canvas id="gl"></canvas><canvas id="map" hidden></canvas><canvas id="hud"></canvas><div id="vig"></div><div id="look"></div>
+  <canvas id="gl"></canvas><div id="mist"></div><canvas id="map" hidden></canvas><canvas id="hud"></canvas><div id="vig"></div><div id="look"></div><div id="pip" hidden><span>OUTSIDE · O</span></div><div id="ptt" hidden>● TRANSMITTING, speak now</div>
   <div id="mfds" hidden></div>
 </div>
 <div id="flight" hidden>
@@ -26,7 +26,7 @@
   <section class="low" id="setup">
     <fieldset id="f-mode"><legend>Sortie</legend></fieldset>
     <fieldset id="f-airframe"><legend>Aircraft</legend></fieldset>
-    <div class="row"><label>Stores <select id="s-loadout"></select></label><label>Opposition <select id="s-difficulty"></select></label><label>Light <select id="s-time"></select></label></div>
+    <div class="row"><label>Weapons <select id="s-weapons"></select></label><label>Stores <select id="s-loadout"></select></label><label>Opposition <select id="s-difficulty"></select></label><label>Light <select id="s-time"></select></label></div>
     <button id="go" disabled><span id="golabel">Loading terrain</span></button>
     <div class="row links"><button id="b-keys">Controls</button><button id="b-replay" hidden>Last replay</button><button id="b-set">Settings</button></div>
     <p id="log"></p>

@@ -22,6 +22,24 @@ export const AIRFRAMES = {
     hull: [[0, 0.1, -8.2], [0, -0.4, 6.6], [5.4, 0, 4.0], [-5.4, 0, 4.0], [0, 4.0, 6.2]],
     eye: [0, 1.02, -4.75], span: 5.3, tail: 7.0, bingo: 1900, rcs: 1.0, rotateKt: 135, neverExceedKt: 750,
   },
+  su30: {
+    name: 'Su-30MKI', role: 'Air superiority', model: 'su30', arms: { bvr: 'astra', wvr: 'r73' }, note: 'Big twin-engine fighter with thrust vectoring. Huge fuel and a high alpha limit.',
+    emptyMass: 17700, fuel: 7600, S: 62, CLa: 3.0, alphaMax: 32, CD0: 0.019, K: 0.16, waveDrag: 0.032,
+    thrustDry: 152000, thrustAB: 246000, sfcDry: 22e-6, sfcAB: 50e-6,
+    nMax: 9, nMin: -3, nMaxHeavy: 7, rollMax: 230, inertia: [3.3e5, 4.0e5, 5.2e4],
+    gear: { nose: [0, -2.55, -6.6], main: [2.25, -2.55, 1.2], kMain: 5.6e5, cMain: 7.6e4, kNose: 2.4e5, cNose: 3.6e4, sinkLimit: 6.5 },
+    hull: [[0, 0, -11.0], [0, 0.1, 10.4], [7.3, 0, 4.6], [-7.3, 0, 4.6], [2.3, 4.0, 9.6], [-2.3, 4.0, 9.6]],
+    eye: [0, 1.08, -6.55], span: 7.4, tail: 10.6, rcs: 4, rotateKt: 150, neverExceedKt: 760, bingo: 2600,
+  },
+  mirage: {
+    name: 'Mirage 2000I', role: 'Multirole', model: 'mirage', arms: { bvr: 'micaem', wvr: 'mica' }, note: 'Pure delta, single engine. Fast climber with crisp handling, bleeds energy in hard turns.',
+    emptyMass: 7600, fuel: 3100, S: 41, CLa: 2.6, alphaMax: 28, CD0: 0.0172, K: 0.19, waveDrag: 0.022,
+    thrustDry: 64000, thrustAB: 95000, sfcDry: 23e-6, sfcAB: 50e-6,
+    nMax: 9, nMin: -3.2, nMaxHeavy: 5.5, rollMax: 280, inertia: [7.6e4, 9.0e4, 1.4e4],
+    gear: { nose: [0, -2.2, -4.7], main: [1.6, -2.2, 0.7], kMain: 2.5e5, cMain: 3.4e4, kNose: 1.1e5, cNose: 1.6e4, sinkLimit: 6.5 },
+    hull: [[0, 0, -7.6], [0, -0.35, 6.4], [4.5, 0, 3.6], [-4.5, 0, 3.6], [0, 3.2, 5.8]],
+    eye: [0, 1.0, -4.3], span: 4.6, tail: 6.4, rcs: 0.9, rotateKt: 150, neverExceedKt: 740, bingo: 1100,
+  },
 };
 
 /** AI performance envelopes (point-mass model). */
@@ -30,4 +48,7 @@ export const AI_TYPES = {
   tejas:   { name: 'Tejas', model: 'tejas', nMax: 7.5, vMax: 520, vCruise: 260, ceiling: 15000, accel: 6.2, rcs: 0.8, radar: 100e3 },
   flanker: { name: 'Flanker', model: 'flanker', nMax: 7.5, vMax: 580, vCruise: 265, ceiling: 15500, accel: 7, rcs: 9, radar: 105e3 },
   netra:   { name: 'NETRA AEW&C', model: 'netra', nMax: 1.8, vMax: 220, vCruise: 195, ceiling: 11000, accel: 1.2, rcs: 30, radar: 330e3 },
+  su30:    { name: 'Su-30MKI', model: 'su30', nMax: 8, vMax: 580, vCruise: 270, ceiling: 16000, accel: 7.5, rcs: 4, radar: 140e3 },
+  mirage:  { name: 'Mirage 2000', model: 'mirage', nMax: 8, vMax: 560, vCruise: 265, ceiling: 16000, accel: 7, rcs: 0.9, radar: 95e3 },
+  vip:     { name: 'VVIP TRANSPORT', model: 'vip', nMax: 2, vMax: 250, vCruise: 215, ceiling: 12500, accel: 1.6, rcs: 25, radar: 0 },
 };

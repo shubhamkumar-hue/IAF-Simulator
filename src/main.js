@@ -2,14 +2,14 @@ import * as THREE from './core/three.js';
 import { DEG, KT, clamp, dirFrom, rng } from './core/math.js';
 import { SECTORS } from './data/sectors.js';
 import { AIRFRAMES } from './data/aircraft.js';
-import { LOADOUTS } from './data/weapons.js';
+import { LOADOUTS, ARMAMENT } from './data/weapons.js';
 import { Heightfield } from './terrain/heightfield.js';
 import { TerrainView } from './terrain/terrainView.js';
 import { buildAirbase } from './terrain/airbase.js';
 import { World } from './world.js';
 import { ScrambleMission, DIFFICULTY } from './mission/scramble.js';
 import { Autoflight } from './flight/autoflight.js';
-import { atmo, setTime, setFlir, makeSky, makeNoise, makeClouds, TIMES } from './render/atmosphere.js';
+import { atmo, setTime, setFlir, makeSky, makeNoise, makeClouds, cloudDensity, TIMES } from './render/atmosphere.js';
 import { buildModel, missileMesh, animate, HOT } from './render/models.js';
 import { Effects } from './render/effects.js';
 import { CameraRig, VIEWS } from './render/cameras.js';
@@ -19,12 +19,13 @@ import { Hud } from './ui/hud.js';
 import { TacMap } from './ui/map.js';
 import { Input, BINDINGS } from './ui/input.js';
 import { Audio } from './audio/audio.js';
+import { VoiceCommands } from './ui/voice.js';
 import { Recorder, Replay, saveReplay, loadReplay, telemetryCsv } from './replay/recorder.js';
 
 const $ = id => document.getElementById(id), sector = SECTORS.ladakh, esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('hs.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('hs.' + k, JSON.stringify(v)); } catch {} } };
-const MODES = { scramble: ['Scramble', 'Take off, intercept, land. 15 to 20 minutes.'], air: ['On patrol', 'Start on station with two bogeys inbound.'], landing: ['Landing practice', 'Start on the offset final for runway 07.'], free: ['Free flight', 'No opposition. Explore the valleys.'] };
-const cfg = { mode: 'scramble', airframe: 'tejas', loadout: 'intercept', difficulty: 'trainee', time: 'morning', vol: 0.7, voice: true, quality: matchMedia('(pointer:coarse)').matches ? 'low' : 'high', invert: false, ...store.get('cfg', {}) };
+const MODES = { scramble: ['Scramble', 'Take off, intercept, land. 15 to 20 minutes.'], air: ['On patrol', 'Start on station with two bogeys inbound.'], landing: ['Landing practice', 'Start on the offset final for runway 07.'], free: ['Free flight', 'No opposition. Explore the valleys.'], alert: ['LOC alert', 'Sirens at Leh. Scramble against waves of hostiles crossing from the LOC side, then land.'], escort: ['VVIP escort', 'Protect the VVIP flight Rajhans One through an ambush. Lose it and the sortie fails.'], dogfight: ['Dogfight', 'Start close to the bandits with weapons free.'] };
+const cfg = { mode: 'scramble', airframe: 'tejas', loadout: 'intercept', difficulty: 'trainee', time: 'morning', vol: 0.7, voice: true, quality: matchMedia('(pointer:coarse)').matches ? 'low' : 'high', invert: false, weapons: 'unlimited', ...store.get('cfg', {}) };
 
 // --- Asset loading: the heightmaps are PNGs whose pixels are elevation, so colour management must stay off
 const prog = {};
@@ -46,6 +47,7 @@ class App {
     const rand = rng(11); this.base = buildAirbase(hf, rand, () => { const m = buildModel('tejas', LOADOUTS.light); animate(m, { ab: 0, gear: 1, stores: { astra: 0, asraam: 2 }, tanks: 0 }, 0); return m; }); this.scene.add(this.base.group);
     this.clouds = makeClouds(rand, hf); this.clouds.material.uniforms.tN.value = this.noise; this.scene.add(this.clouds); this.fx = new Effects(this.scene, this.noise);
     this.rig = new CameraRig(hf); this.mfd = new MfdPages(); this.cockpit = new Cockpit(this.mfd); this.hud = new Hud($('hud')); this.map = new TacMap($('map'), hf); this.audio = new Audio(); this.input = new Input($('look'), (a, v) => this.action(a, v)); this.models = new Map(); this.state = 'menu'; this.speed = 1; this.paused = false;
+    this.pip = false; this.pipCam = new THREE.PerspectiveCamera(55, 1.6, 1, 230000); this.mistV = 0; this.voice = new VoiceCommands((a, said) => this.heard(a, said), (st, e) => this.talkState(st, e));
     for (const k of ['radar', 'defence']) $('mfds').append(this.mfd.canvas[k]); this.applySettings(); this.setLight(cfg.time); this.buildViews(); this.attract(); addEventListener('resize', () => this.resize()); this.resize(); this.last = performance.now(); this.r.setAnimationLoop(t => this.frame(t));
   }
   applySettings() { this.audio.setVol(cfg.vol); this.audio.voice = cfg.voice; if (!cfg.voice) this.audio.silence(); const lo = cfg.quality === 'low'; this.r.setPixelRatio(lo ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 1.75)); this.tv.detail = lo ? 1.6 : 2.4; this.clouds.visible = true; this.r.shadowMap.enabled = !lo; store.set('cfg', cfg); this.resize?.(); }
@@ -56,7 +58,7 @@ class App {
   resize() { const w = innerWidth, h = innerHeight; this.w = w; this.h = h; this.r.setSize(w, h, false); const d = Math.min(devicePixelRatio, 2); this.hud?.size(w, h, d); this.map?.size(w, h, d); }
 
   // --- Sessions
-  newWorld(o) { this.clearModels(); this.fx.reset(); const w = new World(this.hf, sector, { airframe: o.airframe, loadout: o.loadout, seed: o.seed ?? (Math.random() * 1e9) | 0 }); w.mission = new ScrambleMission(w, o.mode, { difficulty: o.difficulty }); this.world = w; this.ap = new Autoflight(w); return w; }
+  newWorld(o) { this.clearModels(); this.fx.reset(); const w = new World(this.hf, sector, { airframe: o.airframe, loadout: o.loadout, seed: o.seed ?? (Math.random() * 1e9) | 0, unlimited: o.weapons !== 'real' }); w.mission = new ScrambleMission(w, o.mode, { difficulty: o.difficulty }); this.world = w; this.ap = new Autoflight(w); return w; }
   /** Menu backdrop: the selected jet cruising over the range on autopilot. */
   attract() { this.state = 'menu'; const w = this.newWorld({ airframe: cfg.airframe, loadout: cfg.loadout, mode: 'free', difficulty: 'trainee', seed: 5 }); const f = w.fm; f.pos.set(-9000, 6900, 9000); const h = dirFrom(62); f.vel.set(h.x * 230, 0, h.z * 230); f.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -62 * DEG); f.gearDown = false; f.gear = f.flap = 0; f.flapsDown = false; f.controls.throttle = 0.6; f.rpm = 0.85; w.airborneAt = 0; w.mission.phase = 'demo'; w.mission.update = () => { const p = f.pos; w.mission.steer.pos.set(p.x + h.x * 9000, 7000, p.z + h.z * 9000); w.mission.steer.dist = 9000; if (Math.hypot(p.x, p.z) > 80000) { p.x = -9000; p.z = 9000; } }; w.mission.update(); this.ap.engage(); this.hero = true; this.input.enabled = false; this.tv.budget = 60; }
   start(o = cfg) {
@@ -80,12 +82,26 @@ class App {
     if (a === 'view') { const i = VIEWS.findIndex(x => x.key === this.rig.mode); let n = VIEWS[(i + 1) % 8].key; if (this.state === 'replay') while (!REPLAY_VIEWS.includes(n)) n = VIEWS[(VIEWS.findIndex(x => x.key === n) + 1) % 8].key; return this.setView(n); } if (/^view\d/.test(a)) return this.setView(VIEWS[+a[4] - 1].key);
     if (a === 'pause') return this.state === 'fly' ? this.pause() : $('rplay').click(); if (a === 'faster' || a === 'slower') { this.speed = clamp(a === 'faster' ? this.speed * 2 : this.speed / 2, this.state === 'replay' ? 0.25 : 1, 8); $('rspeed').textContent = '×' + this.speed; if (this.speed > 1) this.audio.silence(); this.toast('Time ×' + this.speed); return; }
     if (!fly) return; const f = w.fm;
+    if (a === 'pip') { this.pip = !this.pip; this.toast(this.pip ? 'Outside view window on (O)' : 'Outside view window off'); return; }
+    if (a === 'talk') { this.voice.listen(); return; }
+    if (a === 'cover' || a === 'status') { m.wingOrder(a); return; }
     ({ gear: () => { if (!f.wow) { f.gearDown = !f.gearDown; this.toast(f.gearDown ? 'Gear down' : 'Gear up'); } }, flap: () => { f.flapsAuto = false; f.flapsDown = !f.flapsDown; this.toast('Flaps ' + (f.flapsDown ? 'down' : 'up')); }, target: () => { if (!s.cycle()) this.toast('No tracks. Turn towards the threat or ask for bogey dope (H).'); this.rig.pod.manual = false; }, lock: () => { if (!s.toggleSTT()) this.toast('Lock needs a target on your own radar'); }, weapon: () => w.cycleWeapon(), fire: () => { if (w.weapon !== 'gun') w.fire(); }, cm: () => w.playerCM(), range: () => (s.rangeNm = { 10: 20, 20: 40, 40: 80, 80: 10 }[s.rangeNm]), padlock: () => { this.rig.padlock = !this.rig.padlock; this.toast('Padlock ' + (this.rig.padlock ? 'on' : 'off')); }, jettison: () => this.toast(f.jettisonTanks() ? 'Tanks away: full G available' : 'No tanks fitted'), dope: () => m.bogeyDope(), engage: () => m.wingOrder('engage'), rejoin: () => m.wingOrder('rejoin'), landing: () => m.requestLanding(), ack: () => w.warnings.ack(), ap: () => { this.ap.toggle(); this.toast(this.ap.on ? 'Autopilot on: following the cue' : 'Autopilot off'); }, mouse: () => { this.input.mouse = !this.input.mouse; this.toast(this.input.mouse ? 'Mouse stick on: screen centre is neutral' : 'Mouse stick off'); } })[a]?.();
   }
   setView(k) { if (this.state === 'replay' && !REPLAY_VIEWS.includes(k)) return; this.rig.set(k); this.rig.pod.manual = false; $('map').hidden = k !== 'map'; $('orders').hidden = k !== 'map' || this.state !== 'fly'; for (const b of $('views').children) { b.setAttribute('aria-pressed', b.dataset.v === k); b.hidden = this.state === 'replay' && !REPLAY_VIEWS.includes(b.dataset.v); } if (k === 'map' && this.world) { this.map.x = clamp(this.world.fm.pos.x + 12000, -60000, 45000); this.map.z = this.world.fm.pos.z; this.map.k = Math.min(innerWidth, innerHeight * 1.5) / 175000; } }
-  buildViews() { $('views').innerHTML = VIEWS.map((v, i) => `<button data-v="${v.key}" title="Key ${i + 1}">${v.name}</button>`).join(''); $('views').onclick = e => { const v = e.target.dataset.v; if (v) this.setView(v); e.target.blur?.(); }; $('ordbtns').innerHTML = [['dope', 'Bogey dope'], ['landing', 'Request landing'], ['engage', 'Two, engage'], ['rejoin', 'Two, rejoin'], ['ap', 'Autopilot'], ['view1', 'Back to cockpit']].map(([a, t]) => `<button data-a="${a}">${t}</button>`).join(''); $('ordbtns').onclick = e => { const a = e.target.dataset.a; if (a) this.action(a); e.target.blur?.(); }; }
+  buildViews() { $('views').innerHTML = VIEWS.map((v, i) => `<button data-v="${v.key}" title="Key ${i + 1}">${v.name}</button>`).join(''); $('views').onclick = e => { const v = e.target.dataset.v; if (v) this.setView(v); e.target.blur?.(); }; $('ordbtns').innerHTML = [['dope', 'Bogey dope'], ['landing', 'Request landing'], ['engage', 'Two, engage'], ['cover', 'Two, cover me'], ['rejoin', 'Two, rejoin'], ['status', 'Two, status'], ['talk', 'Talk (voice)'], ['ap', 'Autopilot'], ['view1', 'Back to cockpit']].map(([a, t]) => `<button data-a="${a}">${t}</button>`).join(''); $('ordbtns').onclick = e => { const a = e.target.dataset.a; if (a) this.action(a); e.target.blur?.(); }; }
   pause() { if (this.paused || this.world.mission.result) return; this.paused = true; this.audio.silence(); this.input.enabled = false; dialog(`<header><h2>Paused</h2></header><div>${keysHtml()}<div class="btns"><button class="main" data-a="go">Resume</button><button data-a="set">Settings</button><button data-a="again">Restart</button><button data-a="menu">Menu</button></div></div>`, a => { this.paused = false; this.input.enabled = true; if (a === 'menu') this.menu(); else if (a === 'again') this.start(this.opts); else if (a === 'set') { this.paused = true; settings(() => { this.paused = false; }); } }); }
   toast(s) { this.caption({ from: '', text: s, dur: 1.6 }); }
+  /** Voice radio: what the recogniser heard becomes the matching command. */
+  heard(a, said) {
+    if (this.state !== 'fly') return; this.audio.mic(false); $('ptt').hidden = true;
+    if (!a) { this.caption({ from: 'Radio', text: said ? `Say again? Heard “${said}”. Try “two, engage”, “cover me”, “rejoin”, “status”, “picture”.` : 'Nothing heard. Hold the mic closer and try again.', dur: 3 }); return; }
+    this.caption({ from: 'You', text: `“${said}”`, dur: 1.5 }); this.action(a);
+  }
+  talkState(st, e) {
+    if (st === 'listening') { this.audio.mic(true); $('ptt').hidden = false; return; }
+    $('ptt').hidden = true; if (st === 'unsupported') this.caption({ from: 'Radio', text: 'Voice radio needs Chrome or Edge. Use the keys instead: J engage, E cover me, N rejoin, Z status, H picture.', dur: 4 });
+    else if (st === 'error' && e !== 'no-speech' && e !== 'aborted') this.caption({ from: 'Radio', text: e === 'not-allowed' ? 'Microphone blocked. Allow the microphone for this page to talk on the radio.' : `Voice radio: ${e}`, dur: 3.5 });
+  }
   caption(m) { const p = document.createElement('p'); if (m.from) { const b = document.createElement('b'); b.textContent = m.from; p.append(b); } p.append(m.text); const r = $('radio'); for (const x of r.children) x.classList.add('old'); r.append(p); while (r.children.length > 2) r.firstChild.remove(); setTimeout(() => p.remove(), (m.dur + 3.5) * 1000); }
 
   // --- Frame
@@ -101,7 +117,7 @@ class App {
     const dt = Math.min((now - this.last) / 1000, 0.1); this.last = now; this.tick = (this.tick ?? 0) + 1; const w = this.world; let view; const run = !this.paused;
     if (this.state === 'replay') { const ev = run ? this.rep.step(dt * this.speed) : []; view = this.rep.view(); for (const e of ev) { if (e.pos) this.fx.explosion(view.t, new THREE.Vector3(...e.pos), e.k === 'kill'); if (e.k === 'radio' && this.speed <= 2) this.caption({ from: e.from, text: e.text, dur: 3 }); } $('rseek').value = (this.rep.t - this.rep.rec.frames[0].t) / Math.max(1, this.rep.end - this.rep.rec.frames[0].t) * 1000; $('rtime').textContent = `${Math.floor(view.t / 60)}:${String(Math.floor(view.t % 60)).padStart(2, '0')}  ${Math.round(view.player.cas)} kt  ${view.player.g.toFixed(1)} G`; }
     else {
-      if (run) { for (let i = 0, n = this.state === 'fly' ? this.speed : 1; i < n; i++) { if (this.state === 'fly') { const c = w.fm.controls, keep = this.ap.on, tmp = keep ? { throttle: c.throttle } : c, stick = this.input.apply(tmp, dt, w.fm.wow); if (keep && (stick || this.input.thrTouched)) { this.ap.disengage(); this.toast('Autopilot off'); } if (!this.ap.on) { c.pitch = this.input.pitch * (cfg.invert ? -1 : 1); c.roll = this.input.roll; c.yaw = this.input.yaw; c.brake = this.input.brake ? 1 : 0; c.airbrake = this.input.brake ? 1 : 0; } w.trigger = this.input.firing; } this.ap.update(dt); w.step(dt); if (this.state === 'fly') this.rec.update(); } }
+      if (run) { for (let i = 0, n = this.state === 'fly' ? this.speed : 1; i < n; i++) { if (this.state === 'fly') { const c = w.fm.controls, keep = this.ap.on, tmp = keep ? { throttle: c.throttle } : c, stick = this.input.apply(tmp, dt, w.fm.wow); if (keep && (stick || this.input.thrTouched)) { this.ap.disengage(); this.toast('Autopilot off'); } if (!this.ap.on) { c.pitch = this.input.pitch * (cfg.invert ? -1 : 1); c.roll = this.input.roll; c.yaw = this.input.yaw; c.brake = this.input.brake ? 1 : 0; c.airbrake = this.input.brake ? 1 : 0; } w.trigger = this.input.firing; if (w.unlimited && this.input.firing && w.weapon !== 'gun' && w.time - w.lastShot > 0.5) w.fire(); } this.ap.update(dt); w.step(dt); if (this.state === 'fly') this.rec.update(); } }
       view = this.liveView();
     }
     const air = AIRFRAMES[this.state === 'replay' ? this.rep.rec.meta.airframe : w.airframe], lo = LOADOUTS[this.state === 'replay' ? this.rep.rec.meta.loadout : this.hero ? cfg.loadout : this.opts.loadout], P = view.player; P.eye = air.eye; P.span = air.span; P.tail = air.tail; const mode = this.rig.mode, inside = !this.hero && (mode === 'cockpit' || mode === 'mfd');
@@ -117,10 +133,20 @@ class App {
     if (mode !== 'pod' || this.hero) { if (this.flir) { this.flir = false; setFlir(false, this.lit); $('gl').classList.remove('flir'); for (const m of HOT) m.emissive.setRGB(0, 0, 0); } } else if (!this.flir) { this.flir = true; setFlir(true); $('gl').classList.add('flir'); for (const m of HOT) m.emissive.setRGB(0.55, 0.55, 0.55); }
     this.fx.update(view, this.h * this.r.getPixelRatio() / (2 * Math.tan(cam.fov * DEG / 2)), this.state !== 'replay');
     const R = this.r; if (mode !== 'map' || this.hero) { R.clear(); R.render(this.scene, cam); }
-    if (this.state === 'fly') this.mfd.update(w, dt); if (inside) { q1.copy(atmo.uSun.value).applyQuaternion(qq.copy(P.quat).conjugate()); R.clearDepth(); this.cockpit.update(this.rig.head, cam.fov, this.w / this.h, q1, this.sunCol, this.state === 'fly' ? w.fm.controls : { pitch: 0, roll: 0, throttle: 0.5 }); R.render(this.cockpit.scene, this.cockpit.cam); }
+    if (this.state === 'fly') this.mfd.update(w, dt); if (inside) { q1.copy(atmo.uSun.value).applyQuaternion(qq.copy(P.quat).conjugate()); R.clearDepth(); this.cockpit.update(this.rig.head, cam.fov, this.w / this.h, q1, this.sunCol, this.state === 'fly' ? w.fm.controls : { pitch: 0, roll: 0, throttle: 0.5 }, this.state === 'fly' ? { gear: w.fm.gear, gearDown: w.fm.gearDown, caution: w.warnings.master, ab: w.fm.ab, launch: w.missiles.some(x => x.target === w.playerEnt), lock: !!w.sensors.stt } : {}, now / 1000); R.render(this.cockpit.scene, this.cockpit.cam); }
+    // outside view window: a chase camera drawn into a corner while flying from the cockpit
+    const pipOn = inside && this.pip && this.state === 'fly' && !P.crashed; $('pip').hidden = !pipOn;
+    if (pipOn) {
+      const pw = Math.round(Math.min(this.w * 0.3, 440)), ph = Math.round(pw * 0.6), c2 = this.pipCam; $('pip').style.setProperty('--pw', pw + 'px'); $('pip').style.setProperty('--ph', ph + 'px');
+      c2.aspect = pw / ph; c2.updateProjectionMatrix(); c2.position.set(0, 5.5, P.tail * 4.4 + 8).applyQuaternion(P.quat).add(P.pos); c2.up.set(0, 1, 0); c2.lookAt(q2.set(0, 0, -20).applyQuaternion(P.quat).add(P.pos)); c2.updateMatrixWorld();
+      const was = pm.visible; pm.visible = true; R.setScissorTest(true); R.setViewport(this.w - pw - 17, 17, pw, ph); R.setScissor(this.w - pw - 17, 17, pw, ph); R.clear(); R.render(this.scene, c2); R.setScissorTest(false); R.setViewport(0, 0, this.w, this.h); pm.visible = was;
+    }
+    // inside a cloud: the world turns to grey-white mist
+    const cd = this.hero || mode === 'map' ? 0 : cloudDensity(this.clouds, cam.position); this.mistV += (cd - this.mistV) * clamp(dt * 6); this.audio.cloud = this.mistV;
+    if (Math.abs(this.mistV - (this.mistShown ?? -1)) > 0.01) { this.mistShown = this.mistV; const lp = clamp(atmo.uPower.value / 3.3), c = [215, 222, 230].map(v => Math.round(18 + (v - 18) * lp)); $('mist').style.setProperty('--mist', c.join(',')); $('mist').style.opacity = clamp(this.mistV * 1.1, 0, 0.97).toFixed(3); }
     if (this.state === 'fly') { this.hud.draw(w, cam, w.fm.crashed ? 'none' : mode, { riding: this.rig.has, hidden: !!w.fm.crashed }); if (mode === 'map') { this.map.draw(w); $('ordtext').textContent = `${w.sensors.linkUp ? 'Netra datalink up' : 'Netra masked by terrain'}. Weapons ${w.roe === 'free' ? 'free' : 'hold'}. Vajra Two: ${!w.mission.wing ? 'not flying' : w.mission.wing.alive ? { formation: 'on your wing', commit: 'engaging', crankOff: 'supporting a shot', defend: 'defending', merge: 'in the merge', egress: 'returning' }[w.mission.wing.brain.mode] : 'lost'}.`; } const t = w.mission.objective; if (this.objT !== t) { this.objT = t; $('obj').textContent = t; } $('obj').hidden = !t; $('mfds').hidden = !['chase', 'wing', 'flyby', 'weapon'].includes(mode); } else { this.hud.draw(w, cam, 'none', { hidden: true }); $('mfds').hidden = true; if (mode === 'map') this.rig.set('chase'); }
     const pl = this.state === 'fly' ? w.fm.pilot : null, k = pl ? clamp(1 - pl.reserve) ** 1.5 : 0, rd = pl?.red ?? 0; const vg = k > 0.03 ? `radial(${k.toFixed(2)})` : rd > 0.03 ? `red(${rd.toFixed(2)})` : ''; if (vg !== this.vg) { this.vg = vg; $('vig').style.background = k > 0.03 ? `radial-gradient(ellipse at center, rgba(0,0,0,${clamp(k * 1.6 - 0.65)}) ${70 - k * 70}%, rgba(0,0,0,${clamp(k * 1.7)}) ${125 - k * 95}%)` : rd > 0.03 ? `rgba(160,10,5,${rd * 0.65})` : 'none'; }
-    if (this.state === 'fly') { this.audio.update(w, dt, inside, this.paused || !!w.fm.crashed || !!w.mission.result); $('thr').firstElementChild.style.height = w.fm.controls.throttle * 100 + '%'; } else if (this.audio.ctx) this.audio.update(w, dt, true, true);
+    if (this.state === 'fly') { this.audio.update(w, dt, inside, this.paused || !!w.fm.crashed || !!w.mission.result, cam); $('thr').firstElementChild.style.height = w.fm.controls.throttle * 100 + '%'; } else if (this.audio.ctx) this.audio.update(w, dt, true, true);
   }
 }
 const REPLAY_VIEWS = ['chase', 'wing', 'weapon', 'flyby'];
@@ -137,7 +163,7 @@ function showLog() { const l = store.get('log', []); if (!l.length) return; cons
 function buildMenu() {
   const radio = (id, key, items) => { $(id).insertAdjacentHTML('beforeend', items.map(([k, t, s]) => `<label class="opt"><input type="radio" name="${key}" value="${k}" ${cfg[key] === k ? 'checked' : ''}><span><b>${t}</b><small>${s}</small></span></label>`).join('')); $(id).onchange = e => { cfg[key] = e.target.value; store.set('cfg', cfg); if (key === 'airframe') app?.attract(); }; };
   radio('f-mode', 'mode', Object.entries(MODES).map(([k, [t, s]]) => [k, t, s])); radio('f-airframe', 'airframe', Object.entries(AIRFRAMES).map(([k, a]) => [k, a.name, a.note]));
-  const sel = (id, key, o) => { const s = $(id); s.innerHTML = Object.entries(o).map(([k, v]) => `<option value="${k}" title="${v.note ?? ''}">${v.name}</option>`).join(''); s.value = cfg[key]; s.onchange = () => { cfg[key] = s.value; store.set('cfg', cfg); if (key === 'time') app?.setLightIf(s.value); if (key === 'loadout') app?.attract(); }; }; sel('s-loadout', 'loadout', LOADOUTS); sel('s-difficulty', 'difficulty', DIFFICULTY); sel('s-time', 'time', TIMES);
+  const sel = (id, key, o) => { const s = $(id); s.innerHTML = Object.entries(o).map(([k, v]) => `<option value="${k}" title="${v.note ?? ''}">${v.name}</option>`).join(''); s.value = cfg[key]; s.onchange = () => { cfg[key] = s.value; store.set('cfg', cfg); if (key === 'time') app?.setLightIf(s.value); if (key === 'loadout') app?.attract(); }; }; sel('s-loadout', 'loadout', LOADOUTS); sel('s-weapons', 'weapons', ARMAMENT); sel('s-difficulty', 'difficulty', DIFFICULTY); sel('s-time', 'time', TIMES);
   $('go').onclick = () => app.start(cfg); $('b-keys').onclick = () => dialog(`<header><h2>Controls</h2><p>A gamepad works too: right trigger is throttle, A fires.</p></header><div>${keysHtml()}<div class="btns"><button class="main" data-a="ok">Close</button></div></div>`); $('b-set').onclick = () => settings(); $('b-replay').onclick = async () => { const r = app.lastRec ?? (await loadReplay()); if (r) app.replay(r); };
   $('rplay').onclick = () => { app.paused = !app.paused; if (!app.paused && app.rep.t >= app.rep.end) app.rep.seek(0); $('rplay').textContent = app.paused ? 'Play' : 'Pause'; }; $('rexit').onclick = () => { $('obj').hidden = false; app.menu(); }; $('rspeed').onclick = () => { app.speed = { 1: 2, 2: 4, 4: 8, 8: 0.25, 0.25: 0.5, 0.5: 1 }[app.speed] ?? 1; $('rspeed').textContent = '×' + app.speed; }; $('rseek').oninput = e => { const F = app.rep.rec.frames; app.fx.reset(); $('radio').innerHTML = ''; app.rep.seek(F[0].t + e.target.value / 1000 * (app.rep.end - F[0].t)); };
   $('rcsv').onclick = async () => { try { await navigator.clipboard.writeText(telemetryCsv(app.rep.rec)); $('rcsv').textContent = 'Copied as CSV'; } catch { $('rcsv').textContent = 'Copy blocked'; } setTimeout(() => ($('rcsv').textContent = 'Copy telemetry'), 2000); };

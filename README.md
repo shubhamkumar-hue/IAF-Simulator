@@ -10,6 +10,16 @@ node tests/run.mjs flight    # one group: core flight weapons sensors landing so
 
 There is nothing to install or build. `npm start` needs Python 3, `npm test` needs Node 20 or later.
 
+## Sorties and aircraft
+
+- Scramble, On patrol, Landing practice, Free flight.
+- **LOC alert**: air-raid sirens at Leh, scramble, then waves of hostiles from the north-west; land when the sector is clear.
+- **VVIP escort**: protect the transport Rajhans One through an ambush. If it is shot down, the sortie fails.
+- **Dogfight**: start close to the bandits with weapons free.
+- Aircraft: Tejas Mk1A, Rafale, Su-30MKI, Mirage 2000I. Light: morning, midday, last light, night.
+- Weapons: *Unlimited, fire at will* (default) or *Realistic* stores and rules of engagement.
+- Radio: hold the keys in Controls, or press `Q` and speak (“two, engage”, “cover me”, “rejoin”, “status”, “picture”); needs Chrome or Edge and the microphone.
+
 ## Flying
 
 Press `U` for the autopilot. It follows the cue through climb, intercept and landing, and hands back as soon as you move the stick.

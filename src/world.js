@@ -16,7 +16,8 @@ const STEP = 1 / 120;
 
 /** The whole simulation state. Contains no rendering or DOM code, so it runs the same in Node and the browser. */
 export class World {
-  constructor(hf, sector, { airframe = 'tejas', loadout = 'intercept', seed = 7, wind = null } = {}) {
+  constructor(hf, sector, { airframe = 'tejas', loadout = 'intercept', seed = 7, wind = null, unlimited = false } = {}) {
+    this.unlimited = unlimited; this.lastShot = -9;
     this.hf = hf; this.sector = sector; this.bus = new Bus(); this.rand = rng(seed); this.time = 0; this.acc = 0; this.airborneAt = Infinity;
     const lo = LOADOUTS[loadout]; this.loadout = lo;
     this.fm = new FlightModel(AIRFRAMES[airframe], lo);
@@ -62,6 +63,10 @@ export class World {
     fm.step(1e-4, this.env); this.ilsRead = this.ils.read(fm.pos, fm.vel);
   }
 
+  /** Put the player in level flight at a point, heading and speed. */
+  placeAir(p, hdg, sp) {
+    const fm = this.fm, h = dirFrom(hdg); fm.pos.copy(p); fm.vel.set(h.x * sp, 0, h.z * sp); fm.quat.setFromAxisAngle(d.set(0, 1, 0), -hdg * DEG).multiply(pitchQuat(0.03)); fm.step(1e-4, this.env); this.ilsRead = this.ils.read(fm.pos, fm.vel);
+  }
   step(dt) {
     dt = Math.min(dt, 0.1); this.acc += dt;
     while (this.acc >= STEP) { this.acc -= STEP; this.tick(STEP); }
@@ -108,6 +113,7 @@ export class World {
   }
   fire() {
     if (this.weapon === 'gun') return;
+    if (this.unlimited) return this.fireFree();
     const why = this.launchCheck(), fm = this.fm;
     if (why) { this.bus.emit('noShot', { why }); return; }
     const t = this.sensors.target;
@@ -116,6 +122,17 @@ export class World {
     const m = this.launch(this.weapon, this.playerEnt, t.ent); m.dlzAtShot = this.dlz;
     this.bus.emit('playerShot', { missile: m });
     if (!fm.stores[this.weapon]) this.cycleWeapon();
+  }
+  /**
+   * Unlimited mode: any time airborne, as often as the rails cycle (a quarter second), lock or no lock.
+   * Without a usable target the missile leaves on the boresight and its seeker takes the first enemy it sees.
+   */
+  fireFree() {
+    const fm = this.fm; if (fm.wow || fm.crashed) { this.bus.emit('noShot', { why: 'WOW' }); return; }
+    if (this.time - this.lastShot < 0.25) return; this.lastShot = this.time;
+    const t = this.sensors.target, ent = t && t.iff !== 'friend' && t.ent.alive ? t.ent : null; this.stats.shots++;
+    const m = this.launch(this.weapon, this.playerEnt, ent); m.seek = true; m.dlzAtShot = this.dlz;
+    this.bus.emit('playerShot', { missile: m });
   }
   launch(key, shooter, target) {
     const side = (this.sideToggle = -(this.sideToggle ?? 1));
@@ -139,7 +156,7 @@ export class World {
     for (const m of this.missiles) if (m.target === ent) m.decoy(this, kind);
   }
   playerCM() {
-    for (const k of ['chaff', 'flare']) if (this.cm[k] > 0) { this.cm[k]--; this.release(this.playerEnt, k); }
+    for (const k of ['chaff', 'flare']) if (this.cm[k] > 0) { if (!this.unlimited) this.cm[k]--; this.release(this.playerEnt, k); }
     this.bus.emit('playerCM');
   }
   gunnery(dt) {
@@ -158,7 +175,7 @@ export class World {
   fireGun(shooter, dt) {
     shooter.gunAcc = (shooter.gunAcc ?? 0) + GUN.rate * dt;
     while (shooter.gunAcc >= 1) {
-      shooter.gunAcc--; const own = shooter === this.playerEnt; if (own && this.gunRounds-- <= 0) { this.gunRounds = 0; return; }
+      shooter.gunAcc--; const own = shooter === this.playerEnt; if (own && !this.unlimited && this.gunRounds-- <= 0) { this.gunRounds = 0; return; }
       f.set((this.rand() - 0.5) * GUN.spread * 2, (this.rand() - 0.5) * GUN.spread * 2 + (own ? 0 : 0), -1).applyQuaternion(shooter.quat);
       if (!own) f.copy(shooter.nose).add(d.set(this.rand() - 0.5, this.rand() - 0.5, this.rand() - 0.5).multiplyScalar(0.012));
       this.bullets.push({ pos: shooter.pos.clone().addScaledVector(f, 9), prev: shooter.pos.clone(), vel: f.clone().multiplyScalar(GUN.muzzle).add(shooter.vel), t: 0, side: shooter.side, shooter });

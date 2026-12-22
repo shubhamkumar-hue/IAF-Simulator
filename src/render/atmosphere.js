@@ -6,6 +6,8 @@ export const TIMES = {
   morning: { name: 'Morning', az: 118, el: 24, sun: [1.0, 0.9, 0.74], power: 3.3, zenith: [0.012, 0.125, 0.34], horizon: [0.46, 0.66, 0.76], amb: [0.42, 0.55, 0.78] },
   noon: { name: 'Midday', az: 165, el: 52, sun: [1.0, 0.97, 0.9], power: 3.6, zenith: [0.008, 0.105, 0.33], horizon: [0.38, 0.62, 0.78], amb: [0.45, 0.58, 0.8] },
   dusk: { name: 'Last light', az: 262, el: 9, sun: [1.0, 0.56, 0.24], power: 3.1, zenith: [0.05, 0.1, 0.27], horizon: [0.95, 0.47, 0.2], amb: [0.34, 0.36, 0.52] },
+  // the "sun" is the moon: cold, low power, with stars in the sky shader
+  night: { name: 'Night (moonlit)', az: 205, el: 38, sun: [0.55, 0.64, 0.85], power: 0.9, zenith: [0.0012, 0.0022, 0.0075], horizon: [0.012, 0.018, 0.036], amb: [0.1, 0.13, 0.22], night: true },
 };
 /** Uniforms shared by sky, terrain, clouds and water so every surface fades into the same air. */
 export const atmo = { uSun: { value: new V(0, 1, 0) }, uSunCol: { value: new V(1, 1, 1) }, uZenith: { value: new V() }, uHorizon: { value: new V() }, uAmb: { value: new V() }, uPower: { value: 3 }, uHaze: { value: 1 / 95000 } };
@@ -37,7 +39,12 @@ export function makeSky() {
     uniforms: { ...atmo }, depthWrite: false, depthTest: false, side: THREE.BackSide,
     vertexShader: `varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0); gl_Position = p.xyww; }`,
     fragmentShader: ATMO_GLSL + `varying vec3 vD; void main(){ vec3 d = normalize(vD); vec3 c = skyColor(d); float mu = dot(d, uSun);
-      c += uSunCol * smoothstep(0.99994, 0.99997, mu) * 30.0; gl_FragColor = vec4(c, 1.0);
+      c += uSunCol * smoothstep(0.99994, 0.99997, mu) * 30.0;
+      float night = 1.0 - smoothstep(0.8, 2.0, uPower);
+      if (night > 0.0) { vec3 q = floor(d * 420.0); float h = fract(sin(dot(q, vec3(12.9898, 78.233, 37.719))) * 43758.5453); float tw = fract(h * 91.7);
+        c += vec3(0.85, 0.9, 1.0) * step(0.9975, h) * (0.35 + 0.65 * tw) * 0.5 * night * smoothstep(0.0, 0.12, d.y);
+        c += uSunCol * smoothstep(0.9990, 0.9996, mu) * 0.4 * night; }        // moon halo
+      gl_FragColor = vec4(c, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
     }`,
@@ -70,7 +77,7 @@ export function makeClouds(rand, hf) {
   const m = new THREE.ShaderMaterial({
     uniforms: { ...atmo, tN: { value: null } }, transparent: true, depthWrite: false,
     vertexShader: `attribute vec4 aP; attribute float aS; varying vec2 vU; varying vec3 vW; varying float vS, vF;
-      void main(){ vec4 c = viewMatrix * vec4(aP.xyz, 1.0); float a = aS * 6.28; vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy; c.xy += vec2(q.x, q.y * 0.62) * aP.w; vU = position.xy; vS = aS; vW = aP.xyz + vec3(0.0, q.y * aP.w * 0.62, 0.0); vF = smoothstep(500.0, 2600.0, length(c.xyz)); gl_Position = projectionMatrix * c; }`,
+      void main(){ vec4 c = viewMatrix * vec4(aP.xyz, 1.0); float a = aS * 6.28; vec2 q = mat2(cos(a), sin(a), -sin(a), cos(a)) * position.xy; c.xy += vec2(q.x, q.y * 0.62) * aP.w; vU = position.xy; vS = aS; vW = aP.xyz + vec3(0.0, q.y * aP.w * 0.62, 0.0); vF = smoothstep(90.0, 700.0, length(c.xyz)); gl_Position = projectionMatrix * c; }`,
     fragmentShader: ATMO_GLSL + `uniform sampler2D tN; varying vec2 vU; varying vec3 vW; varying float vS, vF;
       void main(){ float r = length(vU); float n = texture2D(tN, vU * 0.21 + vS * 7.0).a, n2 = texture2D(tN, vU * 0.6 + vS * 3.0).a; float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 1.1 + (n2 - 0.5) * 0.5); a *= 0.5 * vF; if (a < 0.01) discard;
       float up = clamp(0.5 + vU.y * 0.4 + (n - 0.5) * 0.9, 0.0, 1.0); vec3 col = uAmb * 0.75 + uSunCol * uPower * mix(0.12, 0.3, up); col = aerial(col, cameraPosition, vW); gl_FragColor = vec4(col, a);
@@ -78,5 +85,15 @@ export function makeClouds(rand, hf) {
       #include <colorspace_fragment>
     }`,
   });
-  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 5; return mesh;
+  const mesh = new THREE.Mesh(g, m); mesh.frustumCulled = false; mesh.renderOrder = 5; mesh.userData.puffs = puffs; return mesh;
+}
+/** How deep inside cloud a point is: 0 in clear air, 1 at the heart of a puff. Puffs are flattened like the sprites. */
+export function cloudDensity(clouds, p) {
+  let best = 0;
+  for (const c of clouds.userData.puffs) {
+    const dx = p.x - c[0], dy = (p.y - c[1] - 120) / 0.62, dz = p.z - c[2], r = c[3] * 1.05;
+    if (Math.abs(dx) > r || Math.abs(dz) > r || Math.abs(dy) > r) continue;
+    const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / r; if (d < 1) best = Math.max(best, 1 - d);
+  }
+  return Math.min(1, best * 1.8);
 }

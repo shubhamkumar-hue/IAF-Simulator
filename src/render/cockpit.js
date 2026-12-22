@@ -34,9 +34,22 @@ export class Cockpit {
     // side stick (right) and throttle (left)
     this.stick = new THREE.Group(); this.stick.position.set(0.4, -0.42, -0.2); const grip = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.085, 4, 12), black); grip.position.y = 0.07; this.stick.add(grip); const btn = new THREE.Mesh(new THREE.SphereGeometry(0.007, 8, 6), std(0xb3341f)); btn.position.set(-0.006, 0.13, 0.014); this.stick.add(btn); s.add(this.stick);
     this.thr = new THREE.Group(); this.thr.position.set(-0.4, -0.41, -0.18); const tg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.05, 0.085), black); tg.position.y = 0.035; this.thr.add(tg); s.add(this.thr);
+    // lamps and the gear lever, laid out on the main panel's own plane
+    const pnl = new THREE.Group(); pnl.position.set(0, -0.5, -0.77); pnl.rotation.x = -0.36; s.add(pnl);
+    const lamp = (x, y, w, h, col) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: 0x161818, toneMapped: false })); m.position.set(x, y, 0.017); m.userData.on = new THREE.Color(col); m.userData.off = new THREE.Color(0x161818); pnl.add(m); const b = new THREE.Mesh(new THREE.BoxGeometry(w + 0.008, h + 0.008, 0.004), grey); b.position.set(x, y, 0.014); pnl.add(b); return m; };
+    this.lamps = { gear: [lamp(-0.455, 0.06, 0.016, 0.016, 0x22ff55), lamp(-0.475, 0.03, 0.016, 0.016, 0x22ff55), lamp(-0.435, 0.03, 0.016, 0.016, 0x22ff55)], transit: lamp(-0.455, 0.1, 0.03, 0.012, 0xff3322),
+      caution: lamp(-0.455, 0.2, 0.05, 0.022, 0xffb000), launch: lamp(0.455, 0.2, 0.05, 0.022, 0xff2010), ab: lamp(0.455, 0.15, 0.05, 0.016, 0xff8a1a), lock: lamp(0.455, 0.105, 0.05, 0.016, 0x40e0ff) };
+    this.gearLever = new THREE.Group(); this.gearLever.position.set(-0.455, -0.07, 0.02); const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.07, 8), trim); rod.position.y = 0.035; const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.012, 16).rotateZ(Math.PI / 2), std(0xdddddd)); knob.position.y = 0.072; this.gearLever.add(rod, knob); pnl.add(this.gearLever);
+    const slot = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.1, 0.004), black); slot.position.set(-0.455, -0.04, 0.016); pnl.add(slot);
+    // rudder pedals
+    this.pedals = [-1, 1].map(e => { const p = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.14, 0.02), grey); p.position.set(e * 0.14, -0.86, -0.75); p.rotation.x = -0.6; s.add(p); return p; });
   }
-  update(head, fov, aspect, sunBody, sunCol, ctl) {
+  /** `st`: gear, gearDown, caution, ab, launch (missile inbound), lock. */
+  update(head, fov, aspect, sunBody, sunCol, ctl, st = {}, t = 0) {
     this.cam.fov = fov; this.cam.aspect = aspect; this.cam.quaternion.copy(head); this.cam.updateProjectionMatrix(); this.sun.position.copy(sunBody); this.sun.color.setRGB(...sunCol);
     this.stick.rotation.set(ctl.pitch * 0.22, 0, -ctl.roll * 0.22); this.thr.position.z = -0.1 - ctl.throttle * 0.16; for (const t of this.screens) t.needsUpdate = true;
+    const L = this.lamps, on = (m, v) => m.material.color.copy(v ? m.userData.on : m.userData.off), blink = Math.floor(t * 4) % 2 === 0;
+    for (const m of L.gear) on(m, (st.gear ?? 1) > 0.98); on(L.transit, (st.gear ?? 1) > 0.02 && (st.gear ?? 1) < 0.98); on(L.caution, st.caution && blink); on(L.launch, st.launch && Math.floor(t * 8) % 2 === 0); on(L.ab, (st.ab ?? 0) > 0.3); on(L.lock, st.lock);
+    this.gearLever.rotation.x = st.gearDown === false ? -0.55 : 0.45; this.pedals[0].position.z = -0.75 + (ctl.yaw ?? 0) * 0.04; this.pedals[1].position.z = -0.75 - (ctl.yaw ?? 0) * 0.04;
   }
 }

@@ -18,7 +18,8 @@ export class TacMap {
     const ring = (p, r, c, dash) => { const [x, y] = this.P(p); g.strokeStyle = c; g.lineWidth = 1.6; g.setLineDash(dash ?? []); g.beginPath(); g.arc(x, y, r * k, 0, 7); g.stroke(); g.setLineDash([]); return [x, y]; };
     const ink = '#0d2230', blue = '#0a4f9c', red = '#b8231a', amb = '#a85a00', b = this.hf.base, sec = w.sector;
     // commit line, CAP station, AWACS coverage
-    { const [x, y0] = this.P({ x: sec.line, z: -H }), y1 = this.P({ x: sec.line, z: H })[1]; g.strokeStyle = amb; g.lineWidth = 2; g.setLineDash([12, 7]); g.beginPath(); g.moveTo(x, y0); g.lineTo(x, y1); g.stroke(); g.setLineDash([]); t('Commit line (notional)', x + 8, Math.max(y0 + 20, 90), amb); }
+    { const m = w.mission, ax = m?.axis, a = ax ? m.at(ax.line, -H) : { x: sec.line, z: -H }, c = ax ? m.at(ax.line, H) : { x: sec.line, z: H }, [x0, y0] = this.P(a), [x1, y1] = this.P(c), mid = this.P(ax ? m.at(ax.line, 0) : { x: sec.line, z: 0 });
+      g.strokeStyle = amb; g.lineWidth = 2; g.setLineDash([12, 7]); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.setLineDash([]); t(ax?.label ?? 'Commit line (notional)', mid[0] + 8, mid[1] - 10, amb); }
     { const [x, y] = this.P(sec.cap), r = 9000 * k; g.strokeStyle = blue; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, r * 0.45, r, 0, 0, 7); g.stroke(); t('CAP', x, y, blue, 13, 'center'); }
     if (w.awacs) { const [x, y] = ring(w.awacs.pos, 110000, 'rgba(10,79,156,.5)', [5, 6]); t('Netra low-level coverage', x, y - 110000 * k + 12, blue, 12, 'center'); }
     // recovery path

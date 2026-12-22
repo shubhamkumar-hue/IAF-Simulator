@@ -3,10 +3,10 @@ import { clamp, lag } from '../core/math.js';
 export const BINDINGS = [
   ['Fly', [['↓ / ↑', 'Pull / push'], ['← / →', 'Roll'], ['A / D', 'Rudder, nose wheel'], ['W / S', 'Throttle up / down, past 80% is afterburner'], ['B', 'Wheel brakes and airbrake (hold)'], ['G', 'Landing gear'], ['F', 'Flaps manual'], ['Shift', 'Fine control (hold)'], ['U', 'Autopilot follows the cue, and lands'], ['M', 'Mouse stick on / off']]],
   ['Fight', [['T', 'Next target'], ['L', 'Single-target lock'], ['X', 'Next weapon'], ['Space', 'Fire'], ['C', 'Chaff and flare'], ['R', 'Radar range'], ['K', 'Padlock target'], ['I', 'Jettison tanks']]],
-  ['Talk', [['H', 'Bogey dope'], ['J', 'Two, engage'], ['N', 'Two, rejoin'], ['Y', 'Request landing'], ['Enter', 'Acknowledge caution']]],
-  ['View', [['1–8', 'HUD, MFDs, chase, wingtip, weapon, pod, fly-by, map'], ['V', 'Next view'], ['Drag / wheel', 'Look / zoom'], [', / .', 'Time ×1 to ×8'], ['P', 'Pause']]],
+  ['Talk', [['Q', 'Talk on the radio (voice): “Two, engage”, “cover me”, “rejoin”, “status”, “picture”, “request landing”'], ['H', 'Bogey dope'], ['J', 'Two, engage'], ['E', 'Two, cover me'], ['N', 'Two, rejoin'], ['Z', 'Two, say status'], ['Y', 'Request landing'], ['Enter', 'Acknowledge caution']]],
+  ['View', [['1–8', 'HUD, MFDs, chase, wingtip, weapon, pod, fly-by, map'], ['O', 'Outside view window in the cockpit'], ['V', 'Next view'], ['Drag / wheel', 'Look / zoom'], [', / .', 'Time ×1 to ×8'], ['P', 'Pause']]],
 ];
-const ONCE = { KeyG: 'gear', KeyF: 'flap', KeyT: 'target', KeyL: 'lock', KeyX: 'weapon', KeyC: 'cm', KeyR: 'range', KeyK: 'padlock', KeyI: 'jettison', KeyH: 'dope', KeyJ: 'engage', KeyN: 'rejoin', KeyY: 'landing', KeyV: 'view', KeyP: 'pause', Escape: 'pause', KeyU: 'ap', KeyM: 'mouse', Enter: 'ack', Comma: 'slower', Period: 'faster' };
+const ONCE = { KeyG: 'gear', KeyF: 'flap', KeyT: 'target', KeyL: 'lock', KeyX: 'weapon', KeyC: 'cm', KeyR: 'range', KeyK: 'padlock', KeyI: 'jettison', KeyH: 'dope', KeyJ: 'engage', KeyE: 'cover', KeyN: 'rejoin', KeyZ: 'status', KeyQ: 'talk', KeyO: 'pip', KeyY: 'landing', KeyV: 'view', KeyP: 'pause', Escape: 'pause', KeyU: 'ap', KeyM: 'mouse', Enter: 'ack', Comma: 'slower', Period: 'faster' };
 
 /** Keyboard, mouse, gamepad and touch merged into one control state plus one-shot actions. */
 export class Input {

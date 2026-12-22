@@ -22,6 +22,7 @@ function skin(top, belly, patch, o = {}) {
 }
 const M = {
   tTop: skin(0x53635f, 0x858e87, 0x465652), rTop: skin(0x68747c, 0x7f8a90, 0x5d6972), fTop: skin(0x49647c, 0x8fa3ae, 0x2d4051),
+  suTop: skin(0x7d8b97, 0xa9b4bd, 0x66778a), mTop: skin(0x6c7f93, 0x9cabb7, 0x55687d), vipBlue: mat(0x1f4fa0, { metalness: 0.1 }),
   grey: mat(0x79838c), greyD: mat(0x5e6870), pod: mat(0x1c2126, { roughness: 0.35 }), dark: mat(0x23272b, { roughness: 0.7 }), metal: mat(0x6b645c, { metalness: 0.85, roughness: 0.38 }), radome: mat(0x3d444a, { roughness: 0.6 }),
   glass: new THREE.MeshStandardMaterial({ color: 0x2b2412, metalness: 0.9, roughness: 0.08, envMapIntensity: 1.6 }),
   white: mat(0xdfe4e8, { metalness: 0.05 }), tyre: mat(0x16181a, { roughness: 0.95 }), missile: mat(0xd9dcdd, { metalness: 0.1 }), hole: new THREE.MeshBasicMaterial({ color: 0x07090a, side: THREE.DoubleSide }),
@@ -168,26 +169,74 @@ export function rafale(loadout) {
   both(s => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 5.3, -0.12, 2.1); g.add(l); });
   return g;
 }
-export function flanker() {
-  const g = new THREE.Group(), u = g.userData;
-  add(g, loft([[-11.2, 0.03, 0.03, -0.3], [-10.3, 0.35, 0.33, -0.22], [-9, 0.6, 0.6, -0.08]]), M.white);
-  add(g, loft([[-9, 0.6, 0.6, -0.08], [-7.5, 0.74, 0.86, 0.1], [-6, 0.82, 0.96, 0.18], [-4, 1.0, 0.85, 0.15], [-1, 1.7, 0.6, 0.12, 0.9], [3, 1.9, 0.45, 0.05, 0.9], [7, 1.2, 0.3, 0, 0.9], [9.6, 0.3, 0.25, 0], [10.8, 0.1, 0.1, 0]], 30), M.fTop);
-  add(g, loft([[-8.2, 0.05, 0.05, 0.75], [-7.4, 0.42, 0.5, 0.75], [-6.3, 0.48, 0.62, 0.8], [-5, 0.36, 0.42, 0.85], [-3.6, 0.14, 0.16, 0.9]], 20), M.glass);
+/** Flanker family. `iaf` builds the player's Su-30MKI: IAF grey, canards, gear, markings and its own stores. */
+export function flanker(iaf = false, loadout) {
+  if (iaf) decals(); const g = new THREE.Group(), u = g.userData, sk = iaf ? M.suTop : M.fTop;
+  add(g, loft([[-11.2, 0.03, 0.03, -0.3], [-10.3, 0.35, 0.33, -0.22], [-9, 0.6, 0.6, -0.08]]), iaf ? M.radome : M.white);
+  add(g, loft([[-9, 0.6, 0.6, -0.08], [-7.5, 0.74, 0.86, 0.1], [-6, 0.82, 0.96, 0.18], [-4, 1.0, 0.85, 0.15], [-1, 1.7, 0.6, 0.12, 0.9], [3, 1.9, 0.45, 0.05, 0.9], [7, 1.2, 0.3, 0, 0.9], [9.6, 0.3, 0.25, 0], [10.8, 0.1, 0.1, 0]], 30), sk);
+  const can = add(g, loft([[-8.2, 0.05, 0.05, 0.75], [-7.4, 0.42, 0.5, 0.75], [-6.3, 0.48, 0.62, 0.8], [-5, 0.36, 0.42, 0.85], [-3.6, 0.14, 0.16, 0.9]], 20), iaf ? CLEAR : M.glass);
+  if (iaf) { can.castShadow = false; can.renderOrder = 4; u.canopy = can; pilot(g, 0, 1.0, -6.55); pilot(g, 0, 1.12, -5.2); }        // two seats
+  u.stations = {}; const n = loadout?.weapons ?? { bvr: 4, wvr: 2 }, st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
   both(s => {
-    add(g, loft([[-2.6, 0.62, 0.72, -0.85, 0.6], [0, 0.72, 0.75, -0.75, 0.7], [4, 0.74, 0.72, -0.5, 0.95], [8.2, 0.62, 0.62, -0.25]], 22, s * 1.5), M.fTop); add(g, new THREE.PlaneGeometry(1.15, 1.3), M.hole, [s * 1.5, -0.85, -2.62]);
+    add(g, loft([[-2.6, 0.62, 0.72, -0.85, 0.6], [0, 0.72, 0.75, -0.75, 0.7], [4, 0.74, 0.72, -0.5, 0.95], [8.2, 0.62, 0.62, -0.25]], 22, s * 1.5), sk); add(g, new THREE.PlaneGeometry(1.15, 1.3), M.hole, [s * 1.5, -0.85, -2.62]);
     add(g, cyl(0.6, 0.5, 1.2, 22), M.metal, [s * 1.5, -0.25, 8.7]); add(g, cyl(0.47, 0.44, 0.6, 22), M.hole, [s * 1.5, -0.25, 9.06]);
-    add(g, panel([s * 0.7, 0.15, -6.0, 2], [s * 2.3, 0.05, -1.4, 5.2], 0.02), M.fTop); add(g, panel([s * 2.1, 0.05, -1.6, 5.3], [s * 7.35, 0, 3.3, 5.6], 0.045), M.fTop);
-    add(g, panel([s * 2.2, -0.1, 7.0, 10.2], [s * 4.9, -0.15, 9.6, 11.1], 0.04), M.fTop); add(g, panel([s * 2.15, 0.1, 5.2, 8.8], [s * 2.35, 4.1, 8.3, 10.3], 0.04), M.fTop);
+    add(g, panel([s * 0.7, 0.15, -6.0, 2], [s * 2.3, 0.05, -1.4, 5.2], 0.02), sk); add(g, panel([s * 2.1, 0.05, -1.6, 5.3], [s * 7.35, 0, 3.3, 5.6], 0.045), sk);
+    add(g, panel([s * 2.2, -0.1, 7.0, 10.2], [s * 4.9, -0.15, 9.6, 11.1], 0.04), sk); add(g, panel([s * 2.15, 0.1, 5.2, 8.8], [s * 2.35, 4.1, 8.3, 10.3], 0.04), sk);
     const f = flame(6, 0.46); f.position.set(s * 1.5, -0.25, 9.2); g.add(f); (u.flames ??= []).push(f);
-    for (const x of [3.6, 5.2]) { const m = missileMesh('r77'); m.position.set(s * x, -0.5, 2.6); g.add(m); }
+    if (!iaf) { for (const x of [3.6, 5.2]) { const m = missileMesh('r77'); m.position.set(s * x, -0.5, 2.6); g.add(m); } return; }
+    add(g, panel([s * 0.9, 0.35, -8.3, -6.9], [s * 2.6, 0.32, -7.2, -6.6], 0.04), sk);                                                  // canards
+    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 5.2, 0.08, 3.6); g.add(r); const r2 = r.clone(); r2.position.y = -0.12; g.add(r2);
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55).rotateY(Math.PI / 2), s > 0 ? flashM : flashL); fl.position.set(s * 2.25 + 0.04 * s, 3.0, 9.0); g.add(fl);
+    const ra = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75).rotateY(s * Math.PI / 2), roundelM); ra.position.set(s * 1.0, 0.1, -4.2); g.add(ra);
+    const l = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 7.35, 0, 4.4); g.add(l);
   });
+  if (!iaf) return g;
+  both(s => st('astra', s * 3.6, -0.5, 2.6)); if (n.bvr >= 4) both(s => st('astra', s * 1.5, -1.75, 1.0));
+  both(s => st('r73', s * 5.2, -0.45, 3.4)); if (n.wvr >= 4) both(s => st('r73', s * 7.35, -0.1, 4.2));
+  u.tanks = []; if (loadout?.tanks) { const t = new THREE.Group(); add(t, loft([[-2.6, 0.02, 0.02], [-1.9, 0.22, 0.22], [-1, 0.32, 0.32], [1, 0.32, 0.32], [2, 0.18, 0.18], [2.6, 0.03, 0.03]], 18), sk); t.position.set(0, -1.15, 2.0); g.add(t); u.tanks.push(t); }
+  u.gear = [gearLeg([0, -2.55, -6.6], 0.33, true, 2.0), gearLeg([2.25, -2.55, 1.2], 0.47, false, 1.95), gearLeg([-2.25, -2.55, 1.2], 0.47, false, 1.95)]; u.gear.forEach(x => g.add(x));
+  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.2, -6.9); g.add(u.light);
+  const probe = add(g, cyl(0.05, 0.07, 1.6), M.greyD, [-0.55, 0.75, -8.4]); probe.rotation.x = 0.1;
   return g;
 }
-export function netra() {
+/** Mirage 2000: tailless delta, half-cone side intakes, single engine. */
+export function mirage(loadout) {
+  decals(); const g = new THREE.Group(), u = g.userData, sk = M.mTop;
+  add(g, loft([[-7.6, 0.03, 0.03, -0.05], [-7.0, 0.22, 0.22, -0.03], [-6.2, 0.4, 0.42, 0], [-5.4, 0.5, 0.55, 0.02]]), M.radome);
+  add(g, loft([[-5.4, 0.5, 0.55, 0.02], [-4.4, 0.56, 0.62, 0.05], [-3.2, 0.6, 0.68, 0.05], [-2.0, 0.8, 0.72, 0, 0.9], [0, 0.92, 0.72, -0.02, 0.88], [2.5, 0.88, 0.68, 0, 0.9], [4.6, 0.7, 0.6, 0], [5.9, 0.55, 0.52, 0]], 36), sk);
+  add(g, loft([[-2.6, 0.2, 0.3, 0.7], [-1.4, 0.34, 0.4, 0.62], [1, 0.3, 0.32, 0.55], [3.5, 0.18, 0.2, 0.5], [5.2, 0.08, 0.08, 0.45]]), sk);
+  u.canards = []; u.stations = {}; const n = loadout?.weapons ?? { bvr: 4, wvr: 2 }, st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
+  both(s => {
+    add(g, loft([[-2.6, 0.22, 0.42, -0.05, 0.8], [-1.4, 0.32, 0.5, -0.05, 0.8], [0.5, 0.3, 0.45, -0.08, 0.85], [2, 0.12, 0.2, -0.05]], 22, s * 0.9), sk);
+    add(g, new THREE.PlaneGeometry(0.5, 0.85).rotateY(s * 0.25), M.hole, [s * 0.95, -0.05, -2.62]); add(g, new THREE.ConeGeometry(0.15, 0.55, 14).rotateX(-Math.PI / 2), M.greyD, [s * 0.98, -0.05, -2.85]);
+    add(g, panel([s * 0.75, -0.1, -1.8, 5.4], [s * 4.5, -0.2, 4.2, 5.1], 0.04), sk);
+    const ev = new THREE.Group(); ev.position.set(0, -0.12, 5.15); add(ev, panel([s * 0.9, 0, 0, 0.55], [s * 4.3, -0.05, 0, 0.45], 0.05), sk); g.add(ev); (u.elevons ??= []).push({ m: ev, s });
+    const r = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 3.0, -0.05, 3.6); g.add(r); const r2 = r.clone(); r2.position.y = -0.26; g.add(r2);
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.45).rotateY(s * Math.PI / 2), s > 0 ? flashM : flashL); fl.position.set(s * 0.08, 2.1, 5.2); g.add(fl);
+    stencils(g, s, 0.62, 0.0, -3.6);
+    const l = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 4.5, -0.2, 4.6); g.add(l);
+  });
+  add(g, panel([0, 0.6, 1.8, 5.6], [0, 3.2, 4.9, 5.9], 0.05), sk);
+  add(g, cyl(0.52, 0.44, 0.9, 28), M.metal, [0, 0, 6.3]); add(g, new THREE.CircleGeometry(0.44, 24), M.hole, [0, 0, 6.33]);
+  const f = flame(5, 0.4); f.position.set(0, 0, 6.6); g.add(f); u.flames = [f];
+  pilot(g, 0, 0.86, -4.3);
+  const can = add(g, loft([[-5.2, 0.03, 0.02, 0.4], [-4.8, 0.24, 0.24, 0.48], [-4.3, 0.36, 0.46, 0.54], [-3.6, 0.4, 0.58, 0.58], [-3.0, 0.36, 0.52, 0.6], [-2.4, 0.22, 0.32, 0.7], [-2.0, 0.08, 0.12, 0.8]], 28), CLEAR); can.castShadow = false; can.renderOrder = 4; u.canopy = can;
+  const probe = add(g, cyl(0.04, 0.05, 1.2), M.greyD, [0.3, 0.55, -5.6]); probe.rotation.x = 0.12;
+  both(s => st('micaem', s * 1.25, -0.8, 0.8)); if (n.bvr >= 4) both(s => st('micaem', s * 2.4, -0.48, 2.3));
+  both(s => st('mica', s * 3.5, -0.42, 3.6)); if (n.wvr >= 4) both(s => st('mica', s * 0.55, -0.95, 2.9));
+  u.tanks = []; const tk = (x, y, z) => { const t = new THREE.Group(); add(t, loft([[-2.4, 0.02, 0.02], [-1.8, 0.18, 0.18], [-0.9, 0.27, 0.27], [0.9, 0.27, 0.27], [1.9, 0.15, 0.15], [2.3, 0.03, 0.03]], 18), sk); t.position.set(x, y, z); g.add(t); u.tanks.push(t); };
+  if (loadout?.tanks === 1) tk(0, -1.15, 0.8); if (loadout?.tanks === 2) both(s => tk(s * 2.0, -0.75, 1.6));
+  u.gear = [gearLeg([0, -2.2, -4.7], 0.26, true, 1.6), gearLeg([1.6, -2.2, 0.7], 0.36, false, 1.6), gearLeg([-1.6, -2.2, 0.7], 0.36, false, 1.6)]; u.gear.forEach(x => g.add(x));
+  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.2, -4.9); g.add(u.light);
+  return g;
+}
+/** Netra AEW&C; without the dorsal radar it doubles as the VVIP transport. */
+export function netra(radar = true) {
   decals(); const g = new THREE.Group();
   add(g, loft([[-14.6, 0.05, 0.05, -0.4], [-13.8, 0.55, 0.5, -0.3], [-12.4, 1.0, 1.0, -0.05], [-10.8, 1.14, 1.16, 0], [6, 1.14, 1.16, 0], [10, 0.8, 0.85, 0.25], [13.6, 0.2, 0.3, 0.7]], 28), M.white);
-  add(g, new THREE.BoxGeometry(1.7, 0.4, 0.5), M.glass, [0, 0.42, -12.9]); add(g, new THREE.BoxGeometry(0.42, 0.75, 8.4), M.white, [0, 2.1, -1.4]);
-  for (const z of [-4.6, -1.4, 1.8]) add(g, new THREE.BoxGeometry(0.16, 0.9, 0.7), M.white, [0, 1.4, z]);
+  add(g, new THREE.BoxGeometry(1.7, 0.4, 0.5), M.glass, [0, 0.42, -12.9]);
+  if (radar) { add(g, new THREE.BoxGeometry(0.42, 0.75, 8.4), M.white, [0, 2.1, -1.4]); for (const z of [-4.6, -1.4, 1.8]) add(g, new THREE.BoxGeometry(0.16, 0.9, 0.7), M.white, [0, 1.4, z]); }
+  else both(s => { add(g, new THREE.PlaneGeometry(22, 0.32).rotateY(s * Math.PI / 2), M.vipBlue, [s * 1.17, 0.05, -2]); for (let i = 0; i < 9; i++) add(g, new THREE.CircleGeometry(0.13, 10).rotateY(s * Math.PI / 2), M.dark, [s * 1.16, 0.45, -9.5 + i * 1.6]); });
   both(s => {
     add(g, panel([s * 0.9, -0.8, -2.6, 1.9], [s * 9.8, -0.1, 1.6, 2.9], 0.08), M.white); add(g, loft([[4.8, 0.5, 0.5, 0.45], [5.6, 0.68, 0.68, 0.45], [8, 0.62, 0.62, 0.45], [9.2, 0.4, 0.4, 0.45]], 20, s * 2.0), M.white); add(g, new THREE.CircleGeometry(0.55, 20), M.hole, [s * 2, 0.45, 4.95]);
     add(g, new THREE.BoxGeometry(1.2, 0.15, 1.6), M.white, [s * 1.3, 0.45, 7]); add(g, panel([0, 4.5, 11.6, 13.8], [s * 3.8, 4.5, 13.2, 14.3], 0.07), M.white);
@@ -196,7 +245,7 @@ export function netra() {
   });
   add(g, panel([0, 0.9, 8.8, 13.2], [0, 4.5, 11.8, 13.9], 0.08), M.white); return g;
 }
-export const buildModel = (t, lo) => t === 'flanker' ? flanker() : t === 'tejas' ? tejas(lo) : t === 'netra' ? netra() : rafale(lo);
+export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => netra(false) }[t] ?? (() => rafale(lo)))();
 
 /** Drive moving parts from state. */
 export function animate(model, s, time) {

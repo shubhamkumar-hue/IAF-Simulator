@@ -46,4 +46,31 @@ for (const af of air) for (const seed of [2, 9]) test('landing', `${af}: autopil
 for (const af of air) test('sortie', `${af}: full scramble, intercept and landing`, () => { let ok = 0, best; for (const seed of [2, 3, 12]) { const r = fly(world('scramble', { airframe: af, seed })); if (r?.ok) { ok++; best = r; } } assert.ok(ok >= 2, `${ok} of 3 completed`); return `${ok}/3 home, ${Math.round(best.time / 60)} min, ${Math.round(best.fuel)} kg left`; });
 test('sortie', 'same seed gives the same sortie', () => { const go = () => { const w = world('air', { seed: 4 }); fly(w, { maxTime: 200 }); return w.fm.pos.toArray(); }; assert.deepEqual(go(), go()); });
 test('replay', 'recording round-trips through JSON and interpolates', () => { const w = world('air'), rec = new Recorder(w); for (let i = 0; i < 600; i++) { w.step(1 / 60); rec.update(); } const p = w.fm.pos.clone(), r = new Replay(JSON.parse(JSON.stringify(rec.data({ arms: w.fm.arms })))); r.seek(r.end); const v = r.view(); assert.ok(v.player.pos.distanceTo(p) < 40); assert.equal(v.jets.length, w.jets.length); r.seek(5.05); assert.ok(r.view().player.vel.length() > 200); });
+// --- missions added with the LOC alert, VVIP escort, dogfight and free-fire modes
+const run = (w, s, until) => { for (let i = 0; i < s * 60 && !(until?.()); i++) w.step(1 / 60); };
+const killAll = (w, m) => { for (const b of m.alive) b.hit(9, w, w.playerEnt); };
+test('missions', 'LOC alert: sirens, then every wave arrives from the north-west after the last is cleared', () => {
+  const w = world('alert', { difficulty: 'line' }), m = w.mission; let sirens = 0; w.bus.on('siren', () => sirens++);
+  w.fm.pos.y += 3000; w.fm.vel.set(-200, 0, 0); m.set('climb'); run(w, 12); assert.equal(m.wave, 1); const counts = [m.alive.length];
+  for (const b of m.alive) assert.ok(m.along(b.pos) > 100000 && b.pos.x < 0 && b.pos.z < 0, 'wave 1 comes from the north-west');
+  for (let k = 1; k < m.waves.length; k++) { killAll(w, m); run(w, 30, () => m.wave > k); assert.equal(m.wave, k + 1, `wave ${k + 1} spawned`); counts.push(m.alive.length); }
+  assert.deepEqual(counts, m.waves); assert.ok(sirens >= m.waves.length - 1, `sirens ${sirens}`); killAll(w, m); run(w, 12); assert.equal(m.phase, 'rtb'); return `waves ${counts.join(', ')}, ${sirens} siren calls`;
+});
+test('missions', 'VVIP escort: losing Rajhans One fails the sortie', () => {
+  const w = world('escort'), m = w.mission; assert.ok(m.vip && m.vip.pos.distanceTo(w.fm.pos) < 2000, 'starts in close escort'); run(w, 40); assert.ok(m.alive.length > 0 && w.roe === 'free');
+  m.vip.hit(9, w, m.alive[0]); run(w, 8, () => m.result); assert.equal(m.result?.ok, false); assert.match(m.result.reason, /Rajhans/);
+});
+test('missions', 'VVIP escort: clearing both waves protects Rajhans One', () => {
+  const w = world('escort'), m = w.mission; run(w, 40); killAll(w, m); run(w, 40, () => m.wave > 1); assert.equal(m.wave, 2); killAll(w, m); run(w, 30, () => m.result);
+  assert.ok(m.result?.ok, m.result?.reason); assert.equal(m.result.items[0].pts, 40); return `score ${m.result.score}`;
+});
+test('missions', 'dogfight starts close with weapons free', () => {
+  const w = world('dogfight'), m = w.mission; assert.equal(m.phase, 'engage'); assert.equal(w.roe, 'free'); const R = Math.min(...m.alive.map(b => b.pos.distanceTo(w.fm.pos))); assert.ok(R < 25000, `nearest ${R}`);
+});
+test('weapons', 'unlimited: fires without a lock, keeps its stores, and the seeker finds an enemy ahead', () => {
+  const w = new World(hf, sector, { seed: 3, unlimited: true }); w.mission = new ScrambleMission(w, 'dogfight', {}); const k = w.weapon, n0 = w.fm.stores[k]; w.sensors.sel = null;
+  for (let i = 0; i < 4; i++) { w.fire(); run(w, 0.3); } assert.equal(w.missiles.filter(x => x.shooter === w.playerEnt).length, 4); assert.equal(w.fm.stores[k], n0); assert.equal(w.stats.roe, 0);
+  const tgt = w.mission.alive[0]; tgt.pos.copy(w.fm.pos).addScaledVector(new Vector3(0, 0, -1).applyQuaternion(w.fm.quat), 7000); w.fire(); const m = w.missiles.at(-1); run(w, 1.5); assert.equal(m.target, tgt);
+  w.trigger = true; w.weapon = 'gun'; const r0 = w.gunRounds; run(w, 1); assert.equal(w.gunRounds, r0); return 'rails cycle every 0.25 s';
+});
 console.log(`${pass} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

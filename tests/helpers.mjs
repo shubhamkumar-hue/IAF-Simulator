@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { Heightfield } from '../src/terrain/heightfield.js';
 import { SECTORS } from '../src/data/sectors.js';
-const root = new URL('..', import.meta.url).pathname;
+import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+const root = fileURLToPath(new URL('..', import.meta.url));   // a real path on every OS (URL.pathname breaks on Windows)
 /** Minimal 8-bit PNG reader, enough for the baked heightmaps. */
 function png(path) {
   const b = readFileSync(path); let p = 8, w, h, ct; const id = [];
@@ -14,7 +16,7 @@ function png(path) {
     out[i] = v; } }
   return { data: out, stride: s };
 }
-const io = { json: async u => JSON.parse(readFileSync(root + u)), png: async u => png(root + u) };
+const io = { json: async u => JSON.parse(readFileSync(join(root, u))), png: async u => png(join(root, u)) };
 let cache;
 export const sector = SECTORS.ladakh;
 export const loadTerrain = async () => (cache ??= await Heightfield.load(sector.terrain, io, sector.base));

@@ -46,6 +46,7 @@ export class Missile {
   /** `supported` = the shooter or its datalink still holds a track on the target. */
   step(dt, world, supported) {
     this.t += dt;
+    if (this.seek && !this.target && this.t > 0.4 && (this.scanT = (this.scanT ?? 0) - dt) <= 0) { this.scanT = 0.15; this.acquire(world); }
     const { type, target } = this;
     this.burning = this.t < type.boost[1] + type.sustain[1];
     if (target && target.alive) {
@@ -80,7 +81,16 @@ export class Missile {
     if (this.pos.y < world.hf.height(this.pos.x, this.pos.z)) { this.alive = false; world.bus.emit('impact', { pos: this.pos.clone(), missile: this }); return; }
     if (this.t > type.life || (!this.burning && this.vel.length() < MIN_SPEED)) { this.alive = false; world.bus.emit('missileEnd', { missile: this }); }
   }
-  lose(world, why) { if (this.target) { world.bus.emit('missileLost', { missile: this, why }); this.target = null; this.aim = null; } }
+  lose(world, why) { this.seek = false; if (this.target) { world.bus.emit('missileLost', { missile: this, why }); this.target = null; this.aim = null; } }
+  /** Fired without a lock: the seeker takes the enemy nearest its boresight, inside the gimbal and seeker range. */
+  acquire(world) {
+    const { type } = this; vh.copy(this.vel).normalize(); let best = null, bs = Infinity;
+    for (const j of world.jets) {
+      if (!j.alive || j.side === this.side) continue; u.copy(j.pos).sub(this.pos); const R = u.length(); if (R > type.seekerRange * (type.kind === 'radar' ? 1.6 : 1)) continue;
+      const off = Math.acos(clamp(u.dot(vh) / R, -1, 1)) / DEG; if (off > type.gimbal * 0.8) continue; const s = off * 400 + R; if (s < bs) { bs = s; best = j; }
+    }
+    if (best) { this.target = best; this.aim = best.pos.clone(); this.aimVel.copy(best.vel); this.active = true; this.seek = false; world.bus.emit('pitbull', { missile: this }); }
+  }
   /** One decoy release by the target: a single dice roll weighted by geometry. */
   decoy(world, kind) {
     if (!this.active || !this.target || (kind === 'flare') !== (this.type.kind === 'ir')) return;

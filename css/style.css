@@ -41,3 +41,8 @@ dialog{border:0;border-radius:6px;padding:0;background:var(--belly);color:var(--
 @media(max-width:760px),(max-height:640px){#go{position:sticky;bottom:0;z-index:1}}
 .tch #radio{bottom:auto;top:158px}@media(max-width:760px){.tch #tbtns{left:14px;right:14px;bottom:164px;flex-wrap:wrap}.tch #tbtns button{flex:1 0 17%;min-height:44px}.tch #thr{height:132px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* cloud mist, outside-view window, press-to-talk indicator */
+#stage #mist{pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgb(var(--mist,225,230,235)) 0%,rgba(var(--mist,225,230,235),.92) 55%,rgb(var(--mist,225,230,235)) 100%)}
+#stage #pip{pointer-events:none;inset:auto 14px 14px auto;width:var(--pw,360px);height:var(--ph,216px);border:3px solid #2a353b;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.45)}
+#pip span{position:absolute;left:6px;top:4px;font:600 11px/1 'B612 Mono',monospace;color:#cfe;background:rgba(16,25,30,.7);padding:3px 5px;border-radius:3px}
+#stage #ptt{pointer-events:none;inset:auto auto 150px 50%;width:auto;height:auto;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(150,20,20,.85);color:#fff;font-weight:600}
