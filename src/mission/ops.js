@@ -6,6 +6,7 @@ import { bra } from '../comms/radio.js';
 import { GUN, COUNTERMEASURES } from '../data/weapons.js';
 import { BORDERS, nearestOn } from '../data/borders.js';
 import { ScrambleMission } from './scramble.js';
+import { GroundStart } from './groundstart.js';
 
 const ME = 'Vajra One', AW = 'Netra', W2 = 'Vajra Two';
 const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight'];
@@ -25,7 +26,9 @@ function front(border, ref, back, ahead) {
  */
 const STAGES = [
   { key: 'intercept', title: 'Hot intercept', goal: 'Splash the JF-17s probing the LOC', time: 180,
-    setup(m) { const f = front(BORDERS.loc, { x: -100000, z: -40000 }, 13000, 13000); m.origin = f.theirs; m.placePlayer(f.ours, f.toward);
+    setup(m) {
+      if (m.launching) { const p = m.w.fm.pos, h = dirFrom(320), c = new Vector3(p.x + h.x * 42000, 0, p.z + h.z * 42000); m.origin = c; m.group(['jf17', 'jf17'], c, 140); m.say(AW, `Vajra, Netra, two JF-17s across the LOC, heading for Leh, ${m.picture()}. Weapons free!`, { pri: 4, delay: 1 }); return; }
+      const f = front(BORDERS.loc, { x: -100000, z: -40000 }, 13000, 13000); m.origin = f.theirs; m.placePlayer(f.ours, f.toward);
       m.group(['jf17', 'jf17'], f.theirs, f.toward + 180); m.say(AW, `Vajra, Netra, two JF-17s crossing the LOC near Kargil, ${m.picture()}. Weapons free!`, { pri: 4, delay: 1 }); } },
   { key: 'drones', title: 'Drone swarm', goal: 'Kill the armed drones before they reach Thoise', time: 210,
     setup(m) { const n = nearestOn(BORDERS.loc, THOISE), d = new Vector3(n.x - THOISE.x, 0, n.z - THOISE.z).normalize(), c = THOISE.clone().addScaledVector(d, 26000); m.origin = c;
@@ -61,15 +64,17 @@ export class OpsMission extends ScrambleMission {
     super(world, mode, o);
     this.waves = []; this.nBandits = 0; this.wave = 0; this.stage = -1; this.log = []; this.friends = []; this.stageSet = []; this.n = 0; this.cleared = 0; this.spawned = 0;
     this.axis = { brg: 320, line: 108000, label: 'LOC (approx.)', side: 'the LOC', from: 'the north-west', border: BORDERS.loc };
-    world.roe = 'free'; world.spawn('air');
+    world.roe = 'free'; this.fromBase = o.start === 'base';
     world.bus.on('kill', ({ victim }) => { if (victim === this.awacs) this.say(AW + ' Two', 'All stations, Netra is down! Netra is down!', { pri: 5 }); });
-    this.breakUntil = 0.4; this.set('break');                                  // first tasking on the first tick, once the UI is listening
+    if (this.fromBase) { world.start = new GroundStart(world); this.set('start'); }                     // scramble from the ORP, first tasking after take-off
+    else { world.spawn('air'); this.breakUntil = 0.4; this.set('break'); }                                  // first tasking on the first tick, once the UI is listening
   }
   get ops() { return this.mode === 'ops'; }
   picture() { const n = this.nearest(); if (!n) return 'picture clean'; const b = bra(this.w.fm.pos, n); return b.text; }
 
   // --- building blocks
   placePlayer(p, hdg) {
+    if (this.launching) return;
     const w = this.w, y = Math.max(9000, w.hf.height(p.x, p.z) + 2000); w.missiles = []; w.bullets = []; w.cms = [];
     w.placeAir(new Vector3(p.x, y, p.z), hdg, 265); const h = dirFrom(hdg);
     if (this.wing?.alive) { this.wing.pos.set(p.x - h.x * 500 - h.z * 350, y + 60, p.z - h.z * 500 + h.x * 350); this.wing.vel.set(h.x * 265, 0, h.z * 265); this.wing.brain.mode = 'formation'; this.wing.brain.target = null; this.wing.brain.lead = w.playerEnt; }
@@ -137,7 +142,7 @@ export class OpsMission extends ScrambleMission {
   // --- flow
   next() {
     const w = this.w; for (const j of this.stageSet) if (j.alive) { j.alive = false; j.gone = true; } this.stageSet = []; this.wp = null; this.hvt = null; this.strikes = 0;
-    if (this.stage >= 0 || this.n > 0) this.rearm();
+    if (this.stage >= 0 || this.n > 0) this.rearm(); this.launching = this.fromBase && this.stage < 0 && !this.n;
     if (this.ops) {
       this.stage++; const s = STAGES[this.stage]; if (!s) return this.finish(true, 'Operation Snow Leopard complete');
       this.netra(); s.setup(this); this.stageT = w.time; this.limit = s.time; if (!s.quiet) this.scheduleSurprise(this.stage === 0 ? 0.35 : 0.65);
@@ -164,7 +169,8 @@ export class OpsMission extends ScrambleMission {
     this.breakUntil = w.time + 7; this.set('break');
   }
   update() {
-    const w = this.w; this.updateSteer(); if (this.phase === 'done') return;
+    const w = this.w; this.updateSteer(); if (this.phase === 'done' || this.phase === 'start') return;
+    if (this.phase === 'climb') { if (this.age > 15) this.next(); return; }
     for (const j of this.friends) if (j.alive) { const b = j.brain; if (!b.target?.alive) { const n = this.alive.sort((a, c) => a.pos.distanceTo(j.pos) - c.pos.distanceTo(j.pos))[0]; if (n) b.engage(n); else if (b.mode !== 'formation') { b.target = null; b.mode = 'formation'; } } }
     if (this.wing?.alive && this.phase === 'fight' && !this.wing.brain.target && this.age > 8) { const n = this.alive.find(x => x.type !== 'uav'); if (n) this.wing.brain.engage(n); }
     if (this.phase === 'break') { if (w.time >= this.breakUntil) this.next(); return; }
@@ -178,6 +184,7 @@ export class OpsMission extends ScrambleMission {
     if (s?.quiet && this.wp && Math.hypot(w.fm.pos.x - this.wp.x, w.fm.pos.z - this.wp.z) < 4000 && this.surpriseAt) this.surprise('popup');
   }
   updateSteer() {
+    if (this.phase === 'start' || this.phase === 'climb') { const s = this.steer, f = this.w.fm, p = this.w.hf.runwayPoint(-9000); s.pos.set(p.x, 4900, p.z); s.label = 'DEP'; s.dist = Math.hypot(s.pos.x - f.pos.x, s.pos.z - f.pos.z); s.brg = bearing(f.pos, s.pos); return; }
     const w = this.w, f = w.fm, s = this.steer, t = this.hvt?.alive ? this.hvt : w.sensors.target?.iff === 'hostile' ? w.sensors.target : this.nearest();
     if (this.wp && !this.alive.length) { s.pos.copy(this.wp); s.label = 'PTL'; }
     else if (t) { s.pos.copy(t.pos).addScaledVector(t.vel, clamp(t.pos.distanceTo(f.pos) / 900, 0, 40)); s.pos.y = Math.max(s.pos.y, 6000); s.label = this.hvt?.alive && t === this.hvt ? 'HVT' : 'TGT'; }
@@ -186,6 +193,8 @@ export class OpsMission extends ScrambleMission {
   }
   get objective() {
     const w = this.w, n = this.alive.length;
+    if (this.phase === 'start') return 'SCRAMBLE from Leh: release brakes, full afterburner, runway 25.';
+    if (this.phase === 'climb') return this.w.fm.gearDown ? 'Positive rate: gear up.' : 'Climb out. Netra is building the picture: first tasking in a few seconds.';
     if (this.phase === 'break') return this.stage < 0 && !this.n ? 'Stand by for tasking…' : this.ops ? 'Rearmed and refuelled. Next mission in a few seconds…' : `Wave ${this.n} cleared. Rearmed. Next wave in a few seconds…`;
     if (this.phase === 'done') return '';
     const left = this.limit ? ` · ${mmss(this.limit - (w.time - this.stageT))} left` : '';

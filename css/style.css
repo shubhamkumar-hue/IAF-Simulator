@@ -56,3 +56,14 @@ dialog{border:0;border-radius:6px;padding:0;background:var(--belly);color:var(--
 #banner.good{border-top-color:#6dffb0}#banner.good b{color:#8dffc2}
 #banner.bad{border-top-color:#ffb347}#banner.bad b{color:#ffc56e}
 @keyframes bflash{50%{opacity:.25}}
+
+/* scramble start-up checklist */
+#startup{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);width:min(560px,92vw);padding:12px 16px 14px;background:rgba(14,24,30,.9);border-top:3px solid #ff5a4a;border-radius:4px;pointer-events:auto}
+#startup h3{margin:0 0 8px;font-size:16px;letter-spacing:.06em;display:flex;justify-content:space-between}#startup h3 span{color:#ffb347;font-variant-numeric:tabular-nums}
+#startup ol{margin:0 0 10px;padding-left:22px;font-size:14px;line-height:1.55}#startup li{opacity:.55}#startup li.done{opacity:.8;color:#8dffc2;text-decoration:line-through}#startup li.cur{opacity:1;font-weight:700;color:#fff}
+#startup li i{display:block;height:3px;margin:3px 0 2px;background:linear-gradient(90deg,#6dffb0 var(--v),rgba(255,255,255,.15) var(--v))}
+#startup .run{margin:4px 0 10px;font-size:18px;font-weight:600;color:#ff8a7a}
+#startup button{width:100%;padding:9px;font-weight:700;font-size:15px;background:#c8342a;color:#fff;border:0;border-radius:3px;cursor:pointer}#startup button:disabled{background:#3b4a52;cursor:default}
+/* where am I: valley and nearest feature */
+#region{position:absolute;left:50%;top:10px;transform:translateX(-50%);margin:0;padding:3px 12px;font-size:13px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#e9f4ef;background:rgba(14,24,30,.55);border-radius:3px;pointer-events:none;white-space:nowrap}
+#region:empty{display:none}

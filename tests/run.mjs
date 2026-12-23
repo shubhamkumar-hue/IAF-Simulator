@@ -11,6 +11,8 @@ import { Missile } from '../src/weapons/missile.js';
 import { World } from '../src/world.js';
 import { ScrambleMission } from '../src/mission/scramble.js';
 import { OpsMission } from '../src/mission/ops.js';
+import { HistoryMission } from '../src/mission/history.js';
+import { Autoflight } from '../src/flight/autoflight.js';
 import { bra } from '../src/comms/radio.js';
 import { BORDERS, beyond } from '../src/data/borders.js';
 import { Recorder, Replay } from '../src/replay/recorder.js';
@@ -108,6 +110,30 @@ test('ops', 'survival: waves keep coming, bigger and from any direction, and the
   const w = ops('survival', 8), m = w.mission, sizes = [];
   for (let k = 0; k < 6; k++) { hold(w, 20, () => m.n > k && m.alive.length); sizes.push(m.alive.length); killAll(w, m); hold(w, 20, () => m.n > k + 1); }
   assert.equal(m.cleared, 6); assert.ok(sizes.at(-1) > sizes[0], sizes.join(',')); m.finish(false, 'Shot down'); assert.match(m.result.title, /Survived 6 waves/); return `wave sizes ${sizes.join(', ')}`;
+});
+// --- missions from history: the ORP scramble, air-to-ground weapons, ground fire and the rules of engagement
+const hist = (mission, o = {}) => { const w = new World(hf, sector, { seed: 3, airframe: o.airframe ?? 'mirage', loadout: 'strike', unlimited: false }); w.mission = new HistoryMission(w, 'history', { mission, start: o.start ?? 'base' }); return w; };
+test('history', 'ORP scramble: cold jet, run, checklist, engine start, then take-off on the autopilot', () => {
+  const w = hist('batalik'), m = w.mission, s = w.start; let rel = null, air = null; w.bus.on('released', () => (rel = w.time)); w.bus.on('airborne', () => (air = w.time));
+  run(w, 5); assert.equal(w.fm.engineOn, false); assert.ok(w.fm.vel.length() < 0.5, 'brakes hold the cold jet'); assert.equal(s.phase, 'run');
+  s.next(); assert.equal(s.phase, 'cockpit'); for (let i = 0; i < 6; i++) { s.next(); run(w, 12, () => !s.busy); } assert.ok(s.done && w.fm.engineOn && w.fm.rpm > 0.25, 'engine running'); assert.ok(rel);
+  const ap = new Autoflight(w); ap.engage(); for (let i = 0; i < 90 * 60 && !air; i++) { ap.update(1 / 60); w.step(1 / 60); } assert.ok(air, 'airborne'); return `brakes off ${Math.round(rel)} s, airborne ${Math.round(air)} s after the alarm`;
+});
+test('history', 'LGB released in range destroys the target; MANPADS and AAA shoot at a low jet', () => {
+  const w = hist('batalik', { start: 'air' }), m = w.mission, t = w.ground.find(g => g.kind === 'camp'); w.gsel = t.id; w.weapon = 'lgb';
+  let sam = 0, aaa = 0; w.bus.on('launch', ({ missile: x }) => { if (x.key === 'manpad') sam++; }); w.bus.on('aaa', () => aaa++);
+  w.placeAir(new Vector3(t.pos.x + 5000, t.pos.y + 4500, t.pos.z), 270, 250); const r = w.agRange(); assert.ok(r.inRange, `range ${Math.round(r.R)} max ${Math.round(r.max)}`); w.fire(); assert.equal(w.fm.stores.lgb, 1);
+  run(w, 40, () => !t.alive); assert.equal(t.alive, false, 'camp destroyed');
+  const s = w.ground.find(g => g.kind === 'sam'), a = w.ground.find(g => g.kind === 'aaa');
+  w.placeAir(new Vector3(s.pos.x + 3500, s.pos.y + 1500, s.pos.z), 270, 200); run(w, 8); w.placeAir(new Vector3(a.pos.x + 2500, a.pos.y + 1200, a.pos.z), 270, 200); run(w, 8); assert.ok(sam >= 1, 'MANPADS launched'); assert.ok(aaa >= 1, 'AAA opened fire'); return `${sam} SAM launch, AAA firing`;
+});
+test('history', 'crossing the LOC fails the mission; destroying every target succeeds', () => {
+  const w = hist('batalik', { start: 'air' }), m = w.mission; w.placeAir(new Vector3(-100000, 9500, -80000), 320, 250); hold(w, 30, () => m.result); assert.equal(m.result?.ok, false); assert.match(m.result.reason, /LOC/);
+  const v = hist('batalik', { start: 'air' }), n = v.mission; hold(v, 1); n.set('attack'); for (const g of n.objectives) g.hit(9, v, v.playerEnt); hold(v, 40, () => n.result); assert.equal(n.result?.ok, true); assert.ok(n.result.score >= 90, `score ${n.result.score}`);
+});
+test('history', '2020 LAC patrol: intercepting the J-11s turns them back without a shot', () => {
+  const w = hist('galwan', { start: 'air', airframe: 'su30' }), m = w.mission, ap = new Autoflight(w); ap.engage(); for (let i = 0; i < 400 * 60 && !m.result; i++) { ap.update(1 / 60); w.step(1 / 60); }
+  assert.equal(m.result?.ok, true, m.result?.reason); assert.ok(m.shadow.every(j => j.turned)); return m.result.reason;
 });
 test('weapons', 'unlimited: fires without a lock, keeps its stores, and the seeker finds an enemy ahead', () => {
   const w = new World(hf, sector, { seed: 3, unlimited: true }); w.mission = new ScrambleMission(w, 'dogfight', {}); const k = w.weapon, n0 = w.fm.stores[k]; w.sensors.sel = null;

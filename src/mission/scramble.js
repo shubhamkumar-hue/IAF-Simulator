@@ -4,6 +4,7 @@ import { Jet } from '../ai/jet.js';
 import { FighterBrain } from '../ai/fighter.js';
 import { bra, digits } from '../comms/radio.js';
 import { BORDERS, beyond, nearestOn } from '../data/borders.js';
+import { GroundStart } from './groundstart.js';
 
 const ME = 'Vajra One', AW = 'Netra', TW = 'Leh Tower', W2 = 'Vajra Two', VIP = 'Air India One';
 /** Opposing air forces by threat axis: Pakistan beyond the LOC, China beyond the LAC. Types alternate through a wave. */
@@ -32,7 +33,7 @@ const WAVES = {
  * The line on that axis is a game device for the hostile declaration, not a boundary.
  */
 export class ScrambleMission {
-  constructor(world, mode = 'scramble', { bandits = 2, difficulty = 'trainee' } = {}) {
+  constructor(world, mode = 'scramble', { bandits = 2, difficulty = 'trainee', start } = {}) {
     this.w = world; this.mode = mode; this.phase = 'start'; this.t0 = 0; this.bandits = []; this.level = DIFFICULTY[difficulty] ?? DIFFICULTY.trainee;
     this.waves = mode === 'landing' || mode === 'free' ? [] : (WAVES[mode]?.[difficulty] ?? [bandits]); this.wave = 0; this.nBandits = this.waves.reduce((a, b) => a + b, 0); this.nextWaveAt = null;
     this.log = []; this.result = null; this.cleared = false; this.landing = null; this.steer = { pos: new Vector3(), label: '', dist: 0, brg: 0 }; this.flags = {};
@@ -47,6 +48,7 @@ export class ScrambleMission {
     }
     world.spawn(mode === 'landing' ? 'final' : mode === 'air' || mode === 'dogfight' || mode === 'escort' ? 'air' : 'runway');
     if (mode === 'landing') { world.fm.stores = { [world.fm.arms.bvr]: 0, [world.fm.arms.wvr]: 2 }; world.weapon = world.fm.arms.wvr; world.fm.tanks = 0; }
+    if (start === 'base' && (mode === 'scramble' || mode === 'alert')) world.start = new GroundStart(world);       // cold jet on the ORP
     if (mode === 'escort') this.setupEscort();
     this.bind();
     if (mode === 'air') this.set('vector'); else if (mode === 'landing') this.set('rtb'); else if (mode === 'escort') this.set('escort');

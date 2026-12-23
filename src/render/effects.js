@@ -37,9 +37,11 @@ export class Effects {
     this.smoke = new Particles(noise, false); this.fire = new Particles(noise, true); this.glow = new Particles(noise, true); scene.add(this.smoke.mesh, this.fire.mesh, this.glow.mesh); this.last = new Map();
     const g = new THREE.BufferGeometry(); this.tr = new THREE.BufferAttribute(new Float32Array(400 * 6), 3); g.setAttribute('position', this.tr); this.tracers = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xffc070, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })); this.tracers.frustumCulled = false; scene.add(this.tracers);
     this.flash = new THREE.PointLight(0xffb060, 0, 1400, 1.2); scene.add(this.flash); this.muz = new THREE.PointLight(0xffc080, 0, 60, 1.5); scene.add(this.muz);
-    this.debris = []; this.later = [];
+    this.debris = []; this.later = []; this.fires = [];
   }
-  reset() { this.smoke.clear(); this.fire.clear(); this.glow.clear(); this.last.clear(); this.debris = []; this.later = []; }
+  /** A destroyed ground target keeps burning: flames at the base, a dark column drifting up for a minute or two. */
+  burn(pos, k = 1) { this.fires.push({ p: pos.clone(), k, end: (this.tPrev ?? 0) + 70 + 50 * k, acc: 0 }); if (this.fires.length > 30) this.fires.shift(); }
+  reset() { this.smoke.clear(); this.fire.clear(); this.glow.clear(); this.last.clear(); this.debris = []; this.later = []; this.fires = []; }
   /** Sphere-ish random direction scaled to [lo, hi]. */
   rv(v, lo, hi) { do v.set(R() * 2, R() * 2, R() * 2); while (v.lengthSq() > 1 || v.lengthSq() < 0.01); return v.normalize().multiplyScalar(lo + Math.random() * (hi - lo)); }
   /**
@@ -104,7 +106,10 @@ export class Effects {
     const dt = Math.min(view.t - (this.tPrev ?? view.t), 0.1); this.tPrev = view.t;
     if (dt > 0) for (const d of this.debris) { d.life -= dt; d.v.y -= 9.8 * dt; d.v.multiplyScalar(1 - 0.9 * dt); d.p.addScaledVector(d.v, dt); this.trail(d.id, d.p, 4, p => { S.emit(t, p, tmp.set(R() * 2, R() * 2 + 1, R() * 2), 2.5 + Math.random() * 2, 0.8, 7, 0.1, 0.095, 0.09, 0.6); if (d.fire) this.fire.emit(t, p, Z0.set(0, 0, 0), 0.25, 2.2, 0.6, 3, 1.5, 0.4, 0.9); }); }
     if (this.debris.length) { for (const d of this.debris) if (d.life <= 0) this.last.delete(d.id); this.debris = this.debris.filter(d => d.life > 0); }
+    if (dt > 0 && this.fires.length) { for (const b of this.fires) { const life = clampN((b.end - t) / 30, 0.15, 1); b.acc += dt * 9 * b.k; while (b.acc >= 1) { b.acc--; tmp.set(R() * 6, 0, R() * 6).add(b.p); this.fire.emit(t, tmp, Z0.set(R() * 2, 4 + Math.random() * 5, R() * 2), 0.6 + Math.random() * 0.5, 3 * b.k, 1.2, 1.7, 0.6, 0.12, 0.8 * life); this.smoke.emit(t, tmp, Z0.set(R() * 3 + 2, 14 + Math.random() * 8, R() * 3), 9 + Math.random() * 6, 4 * b.k, 32 * b.k, 0.07, 0.065, 0.06, 0.55 * life); } } this.fires = this.fires.filter(b => b.end > t); }
     if (this.later.length) { for (const l of this.later) if (t >= l.at) this.burst(t, l.p); this.later = this.later.filter(l => t < l.at); }
     this.flash.intensity *= 0.86; this.muz.intensity *= 0.5; S.flush(t, scale); this.fire.flush(t, scale); this.glow.flush(t, scale); if (this.last.size > 200) this.last.clear();
   }
 }
+
+const clampN = (v, a, b) => Math.min(b, Math.max(a, v));

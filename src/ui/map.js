@@ -1,5 +1,6 @@
 import { NM, FT, KT, DEG, clamp, pad3, bearing } from '../core/math.js';
 import { BORDERS } from '../data/borders.js';
+import { PLACES } from '../data/places.js';
 
 /** Sector picture: shaded relief from the same elevation data, datalink tracks, coverage, recovery path and orders. */
 export class TacMap {
@@ -27,7 +28,14 @@ export class TacMap {
     // recovery path
     g.strokeStyle = ink; g.lineWidth = 2; g.beginPath(); for (const [i, d] of [[0, 24000], [1, w.ils.legA], [2, 0]]) { const [x, y] = this.P(w.ils.point(d)); i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
     { const a = this.P(this.hf.runwayPoint(-b.length / 2)), c = this.P(this.hf.runwayPoint(b.length / 2)); g.lineWidth = Math.max(4, 46 * k); g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(...a); g.lineTo(...c); g.stroke(); t(`${b.name}  07/25`, c[0] + 10, c[1] + 14, ink, 14); }
-    for (const [n, x, z] of [['Pangong Tso', 105500, 42000], ['Karu', 24500, 26500], ['Khardung La', 5500, -16500], ['Nubra valley', 1000, -52000], ['Siachen glacier', -30000, -121000]]) { const p = this.P({ x, z }); t(n, p[0], p[1], 'rgba(13,34,48,.75)', 12, 'center', '500'); }
+    // real names: valleys in italics, passes and peaks with a marker, towns with a dot
+    for (const q of PLACES) { if (q.kind === 'town' && k < 1 / 260) continue; const [x, y] = this.P(q); if (x < -80 || y < -20 || x > this.w + 80 || y > this.h + 20) continue;
+      if (q.kind === 'valley' || q.kind === 'glacier' || q.kind === 'lake') { g.font = `italic 600 ${q.kind === 'valley' ? 14 : 13}px Saira, sans-serif`; g.textAlign = 'center'; g.fillStyle = q.kind === 'valley' ? 'rgba(20,70,90,.85)' : 'rgba(30,80,120,.85)'; g.fillText(q.name.toUpperCase(), x, y); continue; }
+      if (q.kind === 'pass' || q.kind === 'peak') { g.fillStyle = '#5b2c0c'; g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 5, y + 3); g.lineTo(x - 5, y + 3); g.fill(); t(q.name, x + 8, y, '#5b2c0c', 11.5, 'left', '600'); continue; }
+      if (q.kind === 'ridge' || q.kind === 'sector') { t(q.name, x, y, q.kind === 'sector' ? '#8a1a10' : '#4a3a2a', q.kind === 'sector' ? 13 : 11.5, 'center', q.kind === 'sector' ? '700' : '600'); continue; }
+      g.fillStyle = ink; g.beginPath(); g.arc(x, y, q.kind === 'base' ? 4 : 2.6, 0, 7); g.fill(); t(q.name, x + 6, y, 'rgba(13,34,48,.85)', q.kind === 'base' ? 12.5 : 11, 'left', q.kind === 'base' ? '700' : '500'); }
+    // ground targets from the intelligence picture
+    for (const gt of w.ground ?? []) { if (!gt.known) continue; const [x, y] = this.P(gt.pos); g.strokeStyle = gt.alive ? (gt.K.threat ? amb : red) : '#555'; g.lineWidth = 2; if (gt.alive) g.strokeRect(x - 4, y - 4, 8, 8); else { g.beginPath(); g.moveTo(x - 4, y - 4); g.lineTo(x + 4, y + 4); g.moveTo(x + 4, y - 4); g.lineTo(x - 4, y + 4); g.stroke(); } if (gt.id === w.gsel) { g.beginPath(); g.arc(x, y, 11, 0, 7); g.stroke(); } }
     const st = w.mission?.steer; const own = this.P(w.fm.pos); if (st?.label) { const [x, y] = this.P(st.pos); g.strokeStyle = blue; g.lineWidth = 1.5; g.setLineDash([4, 5]); g.beginPath(); g.moveTo(...own); g.lineTo(x, y); g.stroke(); g.setLineDash([]); }
     const sym = (x, y, vel, c, kind, r = 9) => { const a = Math.atan2(vel.x, -vel.z), l = vel.length() * 60 * k; g.strokeStyle = c; g.lineWidth = 2; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(a) * l, y - Math.cos(a) * l); g.stroke(); g.fillStyle = c; g.strokeStyle = '#fff'; g.beginPath(); if (kind === 'f') g.arc(x, y, r, 0, 7); else if (kind === 'h') { g.moveTo(x, y - r - 2); g.lineTo(x + r + 2, y + r - 1); g.lineTo(x - r - 2, y + r - 1); g.closePath(); } else g.rect(x - r, y - r, r * 2, r * 2); g.fill(); g.stroke(); };
     this.hits = []; const lab = [own]; for (const q of w.sensors.tracks.values()) { const [x, y] = this.P(q.pos), c = q.iff === 'friend' ? blue : q.iff === 'hostile' ? red : amb; sym(x, y, q.vel, c, q.iff === 'friend' ? 'f' : q.iff === 'hostile' ? 'h' : 'u'); if (q.id === w.sensors.sel) { g.strokeStyle = ink; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, 18, 0, 7); g.stroke(); } if (q.iff !== 'friend') this.hits.push({ x, y, id: q.id }); if (lab.some(l => Math.hypot(l[0] - x, l[1] - y) < 34)) continue; lab.push([x, y]); t(q.iff === 'friend' ? q.ent.callsign : q.iff === 'hostile' ? 'Hostile' : 'Unknown', x + 16, y - 7, c, 13); t(`${Math.round(q.pos.y / FT / 1000)} thousand ft, ${Math.round(q.vel.length() / KT)} kt`, x + 16, y + 9, ink, 11.5, 'left', '500'); }

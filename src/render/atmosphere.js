@@ -12,7 +12,7 @@ export const TIMES = {
 /** Uniforms shared by sky, terrain, clouds and water so every surface fades into the same air. */
 export const atmo = { uSun: { value: new V(0, 1, 0) }, uSunCol: { value: new V(1, 1, 1) }, uZenith: { value: new V() }, uHorizon: { value: new V() }, uAmb: { value: new V() }, uPower: { value: 3 }, uHaze: { value: 1 / 95000 } };
 /** Infrared picture: cold black sky, warm ground. */
-export function setFlir(on, key) { if (!on) return setTime(key); atmo.uZenith.value.set(0.01, 0.01, 0.01); atmo.uHorizon.value.set(0.05, 0.05, 0.05); atmo.uAmb.value.set(0.35, 0.35, 0.35); atmo.uSunCol.value.set(0.55, 0.55, 0.55); }
+export function setFlir(on, key) { if (!on) return setTime(key); atmo.uZenith.value.set(0.01, 0.01, 0.01); atmo.uHorizon.value.set(0.17, 0.17, 0.17); atmo.uAmb.value.set(0.42, 0.42, 0.42); atmo.uSunCol.value.set(0.55, 0.55, 0.55); }
 export function setTime(key) {
   const t = TIMES[key];
   atmo.uSun.value.set(Math.sin(t.az * DEG) * Math.cos(t.el * DEG), Math.sin(t.el * DEG), -Math.cos(t.az * DEG) * Math.cos(t.el * DEG));

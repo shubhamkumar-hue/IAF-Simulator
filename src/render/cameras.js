@@ -39,7 +39,9 @@ export class CameraRig {
       c.position.copy(v.set(0.8, -1.7, -2.6).applyQuaternion(p.quat)).add(p.pos);
       if (target && !this.pod.manual) { m.lookAt(c.position, target, up); c.quaternion.setFromRotationMatrix(m); }
       else { const h = Math.atan2(-(u.set(0, 0, -1).applyQuaternion(p.quat)).x, -u.z); e.set(this.pod.pitch * DEG, h - this.pod.yaw * DEG, 0, 'YXZ'); c.quaternion.setFromEuler(e); }
-      fov = clamp(target && !this.pod.manual ? 2600 / c.position.distanceTo(target) : 6, 0.05, 12) / this.zoomPod; near = 8;
+      fov = clamp(target && !this.pod.manual ? (target.y < view.player.pos.y - 800 ? 26000 : 2600) / c.position.distanceTo(target) : 6, 0.05, 12) / this.zoomPod;        // ground targets get a wider field for context near = 8;
+    } else if (this.mode === 'scene' && this.scenePos) {
+      c.position.copy(this.scenePos); m.lookAt(c.position, this.sceneLook, up); c.quaternion.setFromRotationMatrix(m); fov = 64; near = 0.2;
     } else if (this.mode === 'flyby') {
       if (view.t - this.flyT > 7 || view.t < this.flyT || this.fly.distanceTo(p.pos) > 2600) { this.flyT = view.t; const V = Math.max(p.vel.length(), 1), lead = clamp(V * 2.4, 40, 700); this.fly.copy(p.pos).addScaledVector(p.vel, lead / V).add(u.set(22 + V * 0.05, V > 20 ? 4 : 5, 26)); const g = this.hf.height(this.fly.x, this.fly.z) + 2.2; if (this.fly.y < g) this.fly.y = g; }
       c.position.copy(this.fly); m.lookAt(c.position, p.pos, up); c.quaternion.setFromRotationMatrix(m); fov = clamp(1700 / Math.max(c.position.distanceTo(p.pos), 25), 6, 55);

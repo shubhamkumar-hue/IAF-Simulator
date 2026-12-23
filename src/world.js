@@ -3,6 +3,7 @@ import { DEG, clamp, rng, dirFrom, lag } from './core/math.js';
 import { Bus } from './core/events.js';
 import { AIRFRAMES } from './data/aircraft.js';
 import { WEAPONS, LOADOUTS, GUN, COUNTERMEASURES } from './data/weapons.js';
+import { blast } from './weapons/ground.js';
 import { FlightModel } from './flight/flightModel.js';
 import { LandingGuidance } from './avionics/ils.js';
 import { SensorSuite } from './avionics/sensors.js';
@@ -27,8 +28,8 @@ export class World {
       pos: fm.pos, vel: fm.vel, quat: fm.quat, get afterburner() { return fm.ab > 0.3; }, get onGround() { return fm.wow; },
       hit: (dmg, _w, by) => this.playerHit(dmg, by),
     };
-    this.jets = []; this.brains = []; this.missiles = []; this.bullets = []; this.cms = [];
-    this.airframe = airframe; this.weapon = fm.arms.bvr; this.gunRounds = GUN.rounds; this.gunAcc = 0; this.trigger = false; this.cm = { ...COUNTERMEASURES }; this.dlz = null; this.dlzT = 0; this.roe = 'hold';
+    this.jets = []; this.brains = []; this.missiles = []; this.bullets = []; this.cms = []; this.ground = []; this.gsel = null;
+    this.airframe = airframe; this.weapon = fm.arms.bvr; this.gunRounds = GUN.rounds; this.gunAcc = 0; this.trigger = false; this.cm = { ...COUNTERMEASURES }; this.dlz = null; this.dlzT = 0; this.roe = 'hold'; if (!fm.stores[this.weapon]) this.weapon = [fm.arms.wvr, 'lgb', 'agm'].find(k => fm.stores[k]) ?? 'gun';
     this.baseWind = wind ?? sector.wind; this.wind = new Vector3(); this.gust = new Vector3();
     this.env = {
       bus: this.bus, wind: this.wind, ground: (x, z) => hf.height(x, z), normal: (x, z, o) => hf.normal(x, z, o), paved: (x, z) => hf.onRunway(x, z),
@@ -75,7 +76,7 @@ export class World {
     this.sensors.update(dt); this.warnings.update(dt); this.radio.update(dt); this.mission?.update(dt);
     this.dlzT -= dt;
     const t = this.sensors.target;
-    if (!t || this.weapon === 'gun') this.dlz = null;
+    if (!t || this.weapon === 'gun' || WEAPONS[this.weapon]?.ground) this.dlz = null;
     else if (this.dlzT <= 0) { this.dlzT = 0.5; this.dlz = launchZone(this.weapon, fm.pos, fm.vel, t.pos, t.vel); }
   }
   tick(dt) {
@@ -86,10 +87,12 @@ export class World {
     for (const ax of ['x', 'y', 'z']) this.gust[ax] = lag(this.gust[ax], (this.rand() - 0.5) * rough * 14, 1.1, dt);
     if (fm.agl < 12) this.gust.y *= 0.99;
     this.wind.set(-from.x * k, 0, -from.z * k).add(this.gust);
+    this.start?.tick(dt);
     fm.step(dt, this.env);
     if (fm.crashed && this.playerEnt.alive) { this.playerEnt.alive = false; this.bus.emit('playerDown', { reason: fm.crashed, pos: fm.pos.clone() }); }
     for (const b of this.brains) b.step(dt, this);
     for (const j of this.jets) j.step(dt, this);
+    for (const g of this.ground) g.step(dt, this);
     if (this.jets.some(j => j.gone)) { this.jets = this.jets.filter(j => !j.gone); this.brains = this.brains.filter(b => !b.jet.gone); }
     for (const m of this.missiles) m.step(dt, this, m.shooter.id === 'player' ? !!m.target && this.sensors.tracks.has(m.target.id) : m.shooter.alive);
     if (this.missiles.some(m => !m.alive)) this.missiles = this.missiles.filter(m => m.alive);
@@ -104,6 +107,7 @@ export class World {
   launchCheck() {
     const fm = this.fm, k = this.weapon; if (k === 'gun') return null;
     if (fm.wow) return 'WOW'; if (!fm.stores[k]) return 'NO STORES';
+    if (WEAPONS[k].ground) { const r = this.agRange(); return !r ? 'NO GROUND TARGET' : r.off > WEAPONS[k].gimbal * 0.9 ? 'GIMBAL' : r.R > r.max ? 'OUT OF RANGE' : null; }
     const t = this.sensors.target; if (!t) return 'NO TARGET'; if (t.iff === 'friend') return 'FRIEND';
     d.copy(t.pos).sub(fm.pos); const R = d.length(); d.divideScalar(R); e.set(0, 0, -1).applyQuaternion(fm.quat);
     const off = Math.acos(clamp(d.dot(e), -1, 1)) / DEG;
@@ -116,6 +120,7 @@ export class World {
     if (this.unlimited) return this.fireFree();
     const why = this.launchCheck(), fm = this.fm;
     if (why) { this.bus.emit('noShot', { why }); return; }
+    if (WEAPONS[this.weapon].ground) { const g = this.gtarget; fm.stores[this.weapon]--; this.stats.shots++; const m = this.launch(this.weapon, this.playerEnt, g); this.bus.emit('playerShot', { missile: m }); if (!fm.stores[this.weapon]) this.cycleWeapon(); return; }
     const t = this.sensors.target;
     if (t.iff !== 'hostile' || this.roe !== 'free') { this.stats.roe++; this.bus.emit('roe', { track: t }); }
     fm.stores[this.weapon]--; this.stats.shots++;
@@ -130,6 +135,7 @@ export class World {
   fireFree() {
     const fm = this.fm; if (fm.wow || fm.crashed) { this.bus.emit('noShot', { why: 'WOW' }); return; }
     if (this.time - this.lastShot < 0.25) return; this.lastShot = this.time;
+    if (WEAPONS[this.weapon].ground) { if (!this.gtarget) this.cycleGround(); const g = this.gtarget; if (!g) { this.bus.emit('noShot', { why: 'NO GROUND TARGET' }); return; } this.stats.shots++; const m = this.launch(this.weapon, this.playerEnt, g); this.bus.emit('playerShot', { missile: m }); return; }
     const t = this.sensors.target, ent = t && t.iff !== 'friend' && t.ent.alive ? t.ent : null; this.stats.shots++;
     const m = this.launch(this.weapon, this.playerEnt, ent); m.seek = true; m.dlzAtShot = this.dlz;
     this.bus.emit('playerShot', { missile: m });
@@ -141,14 +147,36 @@ export class World {
     const m = new Missile(key, shooter, target, d, e); this.missiles.push(m); this.bus.emit('launch', { missile: m }); return m;
   }
   cycleWeapon() {
-    const o = [this.fm.arms.bvr, this.fm.arms.wvr, 'gun'], i = o.indexOf(this.weapon);
-    for (let k = 1; k <= 3; k++) { const w = o[(i + k) % 3]; if (w === 'gun' || this.fm.stores[w]) { this.weapon = w; break; } }
+    const o = [this.fm.arms.bvr, this.fm.arms.wvr, 'lgb', 'agm', 'gun'], i = o.indexOf(this.weapon), n = o.length;
+    for (let k = 1; k <= n; k++) { const w = o[(i + k) % n]; if (w === 'gun' || this.fm.stores[w]) { this.weapon = w; break; } }
+    if (WEAPONS[this.weapon]?.ground && !this.gtarget) this.cycleGround();
     this.dlzT = 0; this.bus.emit('weapon', { key: this.weapon });
   }
   missileHit(m, miss) {
+    if (m.type.ground) return this.groundBlast(m);
     const pk = m.type.warhead * clamp(1.25 - miss / m.type.fuze);
     this.bus.emit('detonate', { pos: m.pos.clone(), missile: m, miss, target: m.target });
     m.target.hit(this.rand() < pk ? 0.8 + this.rand() * 0.4 : 0.2 + this.rand() * 0.25, this, m.shooter);
+  }
+  /** Bomb or missile warhead on the ground: blast damage to every target around it. */
+  groundBlast(m) {
+    m.alive = false; const p = m.pos.clone(), h = this.hf.height(p.x, p.z); if (p.y < h + 2) p.y = h + 2;
+    this.bus.emit('groundBlast', { pos: p, missile: m, big: m.key === 'lgb' }); blast(this, p, m.type.blast, m.shooter);
+  }
+  get gtarget() { const g = this.ground.find(x => x.id === this.gsel); return g?.alive ? g : null; }
+  /** Next known live ground target, nearest the nose first. Returns it, or null. */
+  cycleGround() {
+    const f = this.fm, n = d.set(0, 0, -1).applyQuaternion(f.quat), list = this.ground.filter(g => g.alive && g.known && g.pos.distanceTo(f.pos) < 60000)
+      .map(g => ({ g, a: Math.acos(clamp(e.copy(g.pos).sub(f.pos).normalize().dot(n), -1, 1)) })).sort((a, b) => a.a - b.a).map(x => x.g);
+    if (!list.length) { this.gsel = null; return null; } const i = list.findIndex(g => g.id === this.gsel); this.gsel = list[(i + 1) % list.length].id; this.bus.emit('gtarget', { target: this.gtarget }); return this.gtarget;
+  }
+  /** Air-to-ground launch geometry for the selected weapon: slant range, maximum range from height and speed, off-boresight angle. */
+  agRange(k = this.weapon) {
+    const g = this.gtarget, W = WEAPONS[k], f = this.fm; if (!g || !W?.ground) return null;
+    const R = g.pos.distanceTo(f.pos), above = Math.max(0, f.pos.y - g.pos.y), V = f.vel.length();
+    const max = W.maxRange * (k === 'lgb' ? clamp((above + 1500) / 9000, 0.3, 1.15) : clamp((above + 4000) / 9000, 0.5, 1.1)) * clamp(V / 250, 0.75, 1.3);
+    const off = Math.acos(clamp(e.copy(g.pos).sub(f.pos).normalize().dot(d.set(0, 0, -1).applyQuaternion(f.quat)), -1, 1)) / DEG;
+    return { R, max, off, above, inRange: R <= max && off < W.gimbal * 0.9 };
   }
   release(ent, kind) {
     d.set((this.rand() - 0.5) * 30, -18, 25).applyQuaternion(ent.quat).add(ent.vel);
@@ -167,10 +195,14 @@ export class World {
       for (const t of b.side === 'blue' ? this.jets : [this.playerEnt, ...this.jets]) {
         if (!t.alive || t.side === b.side) continue;
         d.copy(b.pos).sub(b.prev); e.copy(t.pos).sub(b.prev); const s = clamp(e.dot(d) / d.lengthSq(), 0, 1);
-        if (e.addScaledVector(d, -s).length() < 7) { b.t = 99; t.hit(GUN.damage, this, b.shooter); this.bus.emit('gunHit', { pos: b.pos.clone(), target: t }); break; }
+        if (e.addScaledVector(d, -s).length() < 7) { b.t = 99; t.hit(b.dmg ?? GUN.damage, this, b.shooter); this.bus.emit('gunHit', { pos: b.pos.clone(), target: t }); break; }
+      }
+      if (b.t < 99 && b.pos.y < this.hf.height(b.pos.x, b.pos.z) + 3) {
+        if (b.side === 'blue') for (const g of this.ground) if (g.alive && b.pos.distanceTo(g.pos) < 16) g.hit(0.12, this, b.shooter);
+        b.t = 99; if (b.side === 'blue' && this.rand() < 0.35) this.bus.emit('gunHit', { pos: b.pos.clone(), ground: true });
       }
     }
-    if (this.bullets.length) this.bullets = this.bullets.filter(b => b.t < GUN.life);
+    if (this.bullets.length) this.bullets = this.bullets.filter(b => b.t < (b.life ?? GUN.life));
   }
   fireGun(shooter, dt) {
     shooter.gunAcc = (shooter.gunAcc ?? 0) + GUN.rate * dt;
