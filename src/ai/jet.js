@@ -39,7 +39,7 @@ export class Jet {
     this.up.lerp(up.copy(L).normalize(), 1 - Math.exp(-dt * 3.2)).normalize();
     back.copy(this.vel).normalize().negate(); right.crossVectors(this.up, back).normalize(); up.crossVectors(back, right);
     m.makeBasis(right, up, back); this.quat.setFromRotationMatrix(m);
-    if (this.type !== 'netra') this.quat.multiply(q.setFromAxisAngle(a.set(1, 0, 0), clamp(this.n * 2.2 * (260 / V) ** 2, 0, 20) * DEG));
+    if (this.T.nMax > 2) this.quat.multiply(q.setFromAxisAngle(a.set(1, 0, 0), clamp(this.n * 2.2 * (260 / V) ** 2, 0, 20) * DEG));
     this.nose = back.negate().clone();
   }
   hit(dmg, world, by) {

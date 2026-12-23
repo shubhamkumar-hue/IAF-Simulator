@@ -11,6 +11,7 @@ import { Missile } from '../src/weapons/missile.js';
 import { World } from '../src/world.js';
 import { ScrambleMission } from '../src/mission/scramble.js';
 import { bra } from '../src/comms/radio.js';
+import { BORDERS, beyond } from '../src/data/borders.js';
 import { Recorder, Replay } from '../src/replay/recorder.js';
 import { loadTerrain, sector } from './helpers.mjs';
 import { fly } from './pilot.mjs';
@@ -56,13 +57,28 @@ test('missions', 'LOC alert: sirens, then every wave arrives from the north-west
   for (let k = 1; k < m.waves.length; k++) { killAll(w, m); run(w, 30, () => m.wave > k); assert.equal(m.wave, k + 1, `wave ${k + 1} spawned`); counts.push(m.alive.length); }
   assert.deepEqual(counts, m.waves); assert.ok(sirens >= m.waves.length - 1, `sirens ${sirens}`); killAll(w, m); run(w, 12); assert.equal(m.phase, 'rtb'); return `waves ${counts.join(', ')}, ${sirens} siren calls`;
 });
-test('missions', 'VVIP escort: losing Rajhans One fails the sortie', () => {
+test('missions', 'VVIP escort: losing Air India One fails the sortie', () => {
   const w = world('escort'), m = w.mission; assert.ok(m.vip && m.vip.pos.distanceTo(w.fm.pos) < 2000, 'starts in close escort'); run(w, 40); assert.ok(m.alive.length > 0 && w.roe === 'free');
-  m.vip.hit(9, w, m.alive[0]); run(w, 8, () => m.result); assert.equal(m.result?.ok, false); assert.match(m.result.reason, /Rajhans/);
+  m.vip.hit(9, w, m.alive[0]); run(w, 8, () => m.result); assert.equal(m.result?.ok, false); assert.match(m.result.reason, /Air India One/);
 });
-test('missions', 'VVIP escort: clearing both waves protects Rajhans One', () => {
+test('missions', 'VVIP escort: clearing both waves protects Air India One', () => {
   const w = world('escort'), m = w.mission; run(w, 40); killAll(w, m); run(w, 40, () => m.wave > 1); assert.equal(m.wave, 2); killAll(w, m); run(w, 30, () => m.result);
   assert.ok(m.result?.ok, m.result?.reason); assert.equal(m.result.items[0].pts, 40); return `score ${m.result.score}`;
+});
+test('missions', 'borders: Leh and Siachen on our side; Skardu beyond the LOC; Aksai Chin beyond the LAC', () => {
+  assert.ok(beyond(BORDERS.loc, { x: 0, z: 0 }) < 0 && beyond(BORDERS.lac, { x: 0, z: 0 }) < 0); assert.ok(beyond(BORDERS.loc, { x: -30000, z: -121000 }) < 0);
+  assert.ok(beyond(BORDERS.loc, { x: -176000, z: -129000 }) > 0); assert.ok(beyond(BORDERS.lac, { x: 150000, z: -30000 }) > 0);
+});
+test('missions', 'LOC raids are PAF types spawned beyond the LOC; the hostile call comes when they cross it', () => {
+  const w = world('alert', { difficulty: 'ace' }), m = w.mission; w.fm.pos.y += 3000; w.fm.vel.set(-200, 0, 0); m.set('climb'); run(w, 12);
+  assert.ok(m.alive.every(b => ['jf17', 'f16'].includes(b.type) && beyond(BORDERS.loc, b.pos) > 15000), 'spawned beyond the LOC'); assert.equal(w.roe, 'hold');
+  run(w, 240, () => { w.fm.pos.y = Math.max(w.fm.pos.y, 9000); return w.roe === 'free'; }); assert.equal(w.roe, 'free');      // hold the unflown jet clear of the hills assert.ok(m.alive.some(b => beyond(BORDERS.loc, b.pos) < 2000), 'declared at the line');
+  return [...new Set(m.bandits.map(b => b.T.short))].join(' + ');
+});
+test('missions', 'VVIP escort starts off Air India One\'s wing and scores close escort', () => {
+  const w = world('escort'), m = w.mission; assert.equal(m.vip.type, 'vip'); const R = m.vip.pos.distanceTo(w.fm.pos); assert.ok(R < 250, `${R} m`);
+  run(w, 40); assert.ok(m.alive.every(b => ['jf17', 'f16'].includes(b.type)));
+  killAll(w, m); run(w, 40, () => m.wave > 1); killAll(w, m); run(w, 30, () => m.result); const c = m.result.items.find(i => i.label === 'Close escort'); assert.ok(c, 'close escort item'); return `${Math.round(R)} m off the wing, ${c.note}`;
 });
 test('missions', 'dogfight starts close with weapons free', () => {
   const w = world('dogfight'), m = w.mission; assert.equal(m.phase, 'engage'); assert.equal(w.roe, 'free'); const R = Math.min(...m.alive.map(b => b.pos.distanceTo(w.fm.pos))); assert.ok(R < 25000, `nearest ${R}`);

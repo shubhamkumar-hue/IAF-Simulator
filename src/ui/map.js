@@ -1,4 +1,5 @@
 import { NM, FT, KT, DEG, clamp, pad3, bearing } from '../core/math.js';
+import { BORDERS } from '../data/borders.js';
 
 /** Sector picture: shaded relief from the same elevation data, datalink tracks, coverage, recovery path and orders. */
 export class TacMap {
@@ -18,7 +19,8 @@ export class TacMap {
     const ring = (p, r, c, dash) => { const [x, y] = this.P(p); g.strokeStyle = c; g.lineWidth = 1.6; g.setLineDash(dash ?? []); g.beginPath(); g.arc(x, y, r * k, 0, 7); g.stroke(); g.setLineDash([]); return [x, y]; };
     const ink = '#0d2230', blue = '#0a4f9c', red = '#b8231a', amb = '#a85a00', b = this.hf.base, sec = w.sector;
     // commit line, CAP station, AWACS coverage
-    { const m = w.mission, ax = m?.axis, a = ax ? m.at(ax.line, -H) : { x: sec.line, z: -H }, c = ax ? m.at(ax.line, H) : { x: sec.line, z: H }, [x0, y0] = this.P(a), [x1, y1] = this.P(c), mid = this.P(ax ? m.at(ax.line, 0) : { x: sec.line, z: 0 });
+    for (const bd of Object.values(BORDERS)) { g.strokeStyle = red; g.lineWidth = 2.6; g.setLineDash([16, 6, 3, 6]); g.beginPath(); bd.pts.forEach(([x, z], i) => { const [px, py] = this.P({ x, z }); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); g.setLineDash([]); const q = bd.pts[2], [px, py] = this.P({ x: q[0], z: q[1] }); t(bd.label, px + 10, py + 2, red, 13); }
+    if (!w.mission?.axis?.border) { const m = w.mission, ax = m?.axis, a = ax ? m.at(ax.line, -H) : { x: sec.line, z: -H }, c = ax ? m.at(ax.line, H) : { x: sec.line, z: H }, [x0, y0] = this.P(a), [x1, y1] = this.P(c), mid = this.P(ax ? m.at(ax.line, 0) : { x: sec.line, z: 0 });
       g.strokeStyle = amb; g.lineWidth = 2; g.setLineDash([12, 7]); g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); g.setLineDash([]); t(ax?.label ?? 'Commit line (notional)', mid[0] + 8, mid[1] - 10, amb); }
     { const [x, y] = this.P(sec.cap), r = 9000 * k; g.strokeStyle = blue; g.lineWidth = 2; g.beginPath(); g.ellipse(x, y, r * 0.45, r, 0, 0, 7); g.stroke(); t('CAP', x, y, blue, 13, 'center'); }
     if (w.awacs) { const [x, y] = ring(w.awacs.pos, 110000, 'rgba(10,79,156,.5)', [5, 6]); t('Netra low-level coverage', x, y - 110000 * k + 12, blue, 12, 'center'); }

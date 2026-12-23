@@ -3,8 +3,11 @@ import { NM, FT, KT, DEG, clamp, bearing, headingOf, pad3, wrap360, dirFrom } fr
 import { Jet } from '../ai/jet.js';
 import { FighterBrain } from '../ai/fighter.js';
 import { bra, digits } from '../comms/radio.js';
+import { BORDERS, beyond, nearestOn } from '../data/borders.js';
 
-const ME = 'Vajra One', AW = 'Netra', TW = 'Leh Tower', W2 = 'Vajra Two', VIP = 'Rajhans One';
+const ME = 'Vajra One', AW = 'Netra', TW = 'Leh Tower', W2 = 'Vajra Two', VIP = 'Air India One';
+/** Opposing air forces by threat axis: Pakistan beyond the LOC, China beyond the LAC. Types alternate through a wave. */
+const FACTIONS = { paf: { name: 'PAF', types: ['jf17', 'f16', 'jf17'] }, plaaf: { name: 'PLAAF', types: ['j11', 'j11', 'j10'] } };
 const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
 
 export const DIFFICULTY = {
@@ -24,7 +27,7 @@ const WAVES = {
  * Sorties. `mode`:
  *  'scramble' take off, intercept, land; 'air' start on station; 'landing' start on final; 'free' no opposition;
  *  'alert' base on alert, sirens, waves of hostiles from the LOC side, land when the sector is clear;
- *  'escort' protect the VVIP transport Rajhans One through an ambush; 'dogfight' start close with weapons free.
+ *  'escort' fly close escort on Air India One, the VVIP Boeing 777, through an ambush; 'dogfight' start close with weapons free.
  * Threats come along an axis from Leh: east for the classic sortie, north-west (the LOC side) for alert and escort.
  * The line on that axis is a game device for the hostile declaration, not a boundary.
  */
@@ -34,7 +37,8 @@ export class ScrambleMission {
     this.waves = mode === 'landing' || mode === 'free' ? [] : (WAVES[mode]?.[difficulty] ?? [bandits]); this.wave = 0; this.nBandits = this.waves.reduce((a, b) => a + b, 0); this.nextWaveAt = null;
     this.log = []; this.result = null; this.cleared = false; this.landing = null; this.steer = { pos: new Vector3(), label: '', dist: 0, brg: 0 }; this.flags = {};
     const s = world.sector, loc = mode === 'alert' || mode === 'escort';
-    this.axis = loc ? { brg: 300, line: 60000, label: 'LOC (notional game line)', side: 'the LOC', from: 'the north-west' } : { brg: 90, line: s.line, label: 'Commit line (notional)', side: 'the line', from: 'the east' };
+    this.axis = loc ? { brg: 320, line: 108000, label: 'LOC (approx.)', side: 'the LOC', from: 'the north-west', border: BORDERS.loc } : { brg: 90, line: s.line, label: 'Commit line (notional)', side: 'the line', from: 'the east' };
+    this.faction = FACTIONS[loc ? 'paf' : 'plaaf']; this.close = { t: 0, near: 0, last: 0 };
     const a = world.addJet(new Jet('awacs', 'netra', 'blue', AW, s.awacs, 0, 195)); this.awacsOrbit(a);
     const wp = mode === 'air' || mode === 'dogfight' ? { x: s.cap.x - 300, y: s.cap.alt, z: s.cap.z + 900 } : { x: 9000, y: 7000, z: -2000 };
     if (mode !== 'landing') {
@@ -55,17 +59,18 @@ export class ScrambleMission {
   awacsOrbit(j) { const c = this.w.sector.awacs; j.step2 = j.step; const b = { jet: j, step: () => { const a = Math.atan2(j.pos.z - c.z, j.pos.x - c.x) + 0.35; j.dir.set(c.x + Math.cos(a) * 14000 - j.pos.x, c.alt - j.pos.y, c.z + Math.sin(a) * 14000 - j.pos.z).normalize(); j.speedCmd = 190; j.nCmd = 1.6; } }; this.w.brains.push(b); j.pos.y = c.alt; }
   /** VVIP transport flies east to west past Leh; the player and Vajra Two start in close escort. */
   setupEscort() {
-    const w = this.w, start = new Vector3(42000, 8600, 9000), dest = new Vector3(-112000, 8600, -26000), hdg = bearing(start, dest);
-    const v = w.addJet(new Jet('vip', 'vip', 'blue', VIP, start, hdg, 210)); this.vip = v; v.declared = false; this.dest = dest;
+    const w = this.w, start = new Vector3(-6000, 8600, -1000), dest = new Vector3(-112000, 8600, -26000), hdg = bearing(start, dest);
+    const v = w.addJet(new Jet('vip', 'vip', 'blue', VIP, start, hdg, 235)); this.vip = v; v.declared = false; this.dest = dest;
     let cmT = 0;
     w.brains.push({ jet: v, step: (dt, world) => {
-      if (!v.alive) return; v.dir.copy(dest).sub(v.pos); v.dir.y = clamp((8600 - v.pos.y) / 4000, -0.1, 0.1); v.dir.normalize(); v.speedCmd = 210; v.nCmd = 1.8;
+      if (!v.alive) return; v.dir.copy(dest).sub(v.pos); v.dir.y = clamp((8600 - v.pos.y) / 4000, -0.1, 0.1); v.dir.normalize(); v.speedCmd = 235; v.nCmd = 1.5;
       const m = world.missiles.find(x => x.target === v && x.pos.distanceTo(v.pos) < 7000); cmT -= dt;
       if (m) { v.nCmd = 2; if (cmT <= 0) { cmT = 1.1; world.release(v, m.type.kind === 'ir' ? 'flare' : 'chaff'); } }
     } });
     const h = dirFrom(hdg), right = { x: -h.z, z: h.x };
-    w.placeAir(new Vector3(start.x - h.x * 700 + right.x * 450, start.y + 120, start.z - h.z * 700 + right.z * 450), hdg, 215);
-    this.wing.pos.set(start.x - h.x * 900 - right.x * 500, start.y + 200, start.z - h.z * 900 - right.z * 500); this.wing.vel.set(h.x * 215, 0, h.z * 215);
+    w.placeAir(new Vector3(start.x - h.x * 60 + right.x * 120, start.y + 15, start.z - h.z * 60 + right.z * 120), hdg, 235);       // off the right wingtip
+    this.wing.pos.set(start.x - h.x * 90 - right.x * 140, start.y + 20, start.z - h.z * 90 - right.z * 140); this.wing.vel.set(h.x * 235, 0, h.z * 235);
+    this.wing.brain.lead = v; this.wing.brain.slot = { x: -140, y: 20, z: 90 };                                                          // Vajra Two holds the left wing
   }
   say(from, text, o) { this.w.radio.send(from, text, o); }
   set(p) { this.phase = p; this.t0 = this.w.time; this.w.bus.emit('phase', { phase: p }); }
@@ -78,7 +83,7 @@ export class ScrambleMission {
       case 'vector': return this.nBandits ? (w.roe === 'free' ? 'Follow Netra’s vector. Hostiles declared: cleared to engage.' : 'Follow Netra’s vector. Identify before you shoot: weapons are on hold.') : 'Free flight. Request landing when you are ready.';
       case 'engage': return this.mode === 'escort' ? `Hostiles are going for ${VIP}. Kill them before they get a shot.` : 'Hostile declared. Lock the target and shoot inside the launch zone.';
       case 'lull': return `Picture clean for now. Hold near the CAP: Netra expects wave ${this.wave + 1} of ${this.waves.length}.`;
-      case 'escort': return `Escort ${VIP} (blue circle). Stay within 5 km and watch for threats from ${this.axis.from}.`;
+      case 'escort': return `Fly beside ${VIP} (blue circle, VIP on the HUD). Stay within 3 km and watch ${this.axis.side} to the ${this.axis.from.replace('the ', '')}.`;
       case 'rtb': return this.cleared ? (f.gearDown ? 'Fly the approach cue to touchdown on 07.' : 'Gear down below 230 kt, then fly the approach cue.') : 'Return to Leh. Join the approach for runway 07.';
       case 'rollout': return 'On the ground. Hold the centreline and brake to a stop.';
       default: return '';
@@ -116,16 +121,20 @@ export class ScrambleMission {
       const east = this.axis.brg === 90 && this.mode !== 'dogfight', lat = east ? i * 2600 : (i - (n - 1) / 2) * 2600 + (k % 2 ? 9000 : 0), id = 'red' + (this.bandits.length + 1);
       let p, hdg;
       if (this.mode === 'dogfight') { const h = dirFrom(f.heading); p = new Vector3(f.pos.x + h.x * 21000 - h.z * lat, f.pos.y + 300 + i * 400, f.pos.z + h.z * 21000 + h.x * lat); hdg = wrap360(f.heading + 180); }
-      else if (this.mode === 'escort') { const v = this.vip.pos; p = this.at(this.along(v) + 62000, lat, 9200 + i * 450); hdg = bearing(p, v); }
-      else { p = this.at(this.mode === 'alert' ? 112000 : 121000, (this.axis.brg === 90 ? 6000 : 0) + lat, 9200 + i * 500); hdg = wrap360(this.axis.brg + 180); }
-      const j = w.addJet(new Jet(id, 'flanker', 'red', 'Bogey ' + (this.bandits.length + 1), p, hdg, 265));
+      else if (this.mode === 'escort') { const v = this.vip, a = { x: v.pos.x + v.vel.x * 200, z: v.pos.z + v.vel.z * 200 }, b = nearestOn(this.axis.border, a), tx = -b.nz, tz = b.nx; p = new Vector3(b.x + b.nx * 22000 + tx * lat, 9200 + i * 450, b.z + b.nz * 22000 + tz * lat); hdg = bearing(p, v.pos); }
+      else { p = this.at(this.axis.border ? 140000 : 121000, (this.axis.brg === 90 ? 6000 : 0) + lat, 9200 + i * 500); hdg = wrap360(this.axis.brg + 180); }
+      const types = this.mode === 'dogfight' ? ['j10', 'j11'] : this.faction.types, type = types[(i + k) % types.length], j = w.addJet(new Jet(id, type, 'red', 'Bogey ' + (this.bandits.length + 1), p, hdg, 265));
       const br = new FighterBrain(j, { mode: 'transit', route: [this.at(12000, east ? lat : lat * 0.5, 9000)], skill: this.level.skill, home: this.at(200000, 0, 9000), bvr: this.level.bvr, wvr: this.level.wvr });
       j.brain = br; w.brains.push(br); this.bandits.push(j);
       if (w.roe === 'free') j.declared = true;
       if (this.mode === 'escort' && this.vip?.alive) br.engage(this.vip); else if (this.mode === 'dogfight') br.engage(w.playerEnt);
     }
+    if (n) { const c = {}; for (const b of this.bandits.slice(-n)) c[b.T.short] = (c[b.T.short] ?? 0) + 1; const s = Object.entries(c).map(([t, x]) => `${COUNT[x] ?? x} ${t}${x > 1 ? 's' : ''}`).join(' and ');
+      this.say(AW, `Vajra, Netra, raid assessed as ${s}, ${this.faction.name}.`, { delay: 6, pri: 2 }); }
     return n;
   }
+  /** Distance past the border (positive beyond it); on the classic east axis, past the commit line. */
+  past(p) { return this.axis.border ? -beyond(this.axis.border, p) : this.axis.line - this.along(p); }
   /** Air-raid siren at the base and a scramble klaxon in the cockpit. */
   alarm() { const b = this.w.hf.base, p = this.w.hf.runwayPoint(0); this.w.bus.emit('siren', { pos: new Vector3(p.x, this.w.hf.height(p.x, p.z) + 15, p.z), base: b.name }); }
   declare(why) {
@@ -154,7 +163,7 @@ export class ScrambleMission {
     } else if (o === 'status') {
       const j = this.wing, fuel = j.health > 0.8 ? 'fuel good' : 'damaged but flying', arms = b.bvr + b.wvr;
       this.say(ME, 'Vajra Two, say status.', { pri: 2 }); this.say(W2, `Vajra Two, ${fuel}, ${arms > 20 ? 'full load' : `${COUNT[arms] ?? arms} missiles`}, ${b.mode === 'formation' ? 'on your wing' : 'engaged'}.`, { delay: 1, pri: 2 });
-    } else { this.say(ME, 'Two, rejoin.', { pri: 2 }); this.say(W2, 'Vajra Two, coming back to you.', { delay: 1, pri: 2 }); b.target = null; b.mode = 'formation'; }
+    } else { this.say(ME, 'Two, rejoin.', { pri: 2 }); this.say(W2, 'Vajra Two, coming back to you.', { delay: 1, pri: 2 }); b.target = null; b.mode = 'formation'; b.lead = w.playerEnt; b.slot = { x: 350, y: 60, z: 500 }; }
   }
   requestLanding() {
     if (this.w.fm.wow) return;
@@ -189,8 +198,8 @@ export class ScrambleMission {
         const n = this.nearest(), cnt = this.alive.length;
         if (n && !this.flags.vec && age > 3) { this.flags.vec = 1; const b = bra(f.pos, n); this.say(AW, `Vajra One, Netra, radar contact. Vector ${pad3(b.b)}, climb 30 thousand. ${COUNT[cnt] ?? cnt} bogeys, ${b.text}.`, { say: `Vajra One, Netra, radar contact. Vector ${digits(pad3(b.b))}, climb three zero thousand. ${COUNT[cnt] ?? cnt} bogeys, ${b.say}.`, pri: 2 }); this.say(ME, 'Vajra One, wilco.', { delay: 2 }); }
         else if (n && this.flags.vec && age > 34) { const b = bra(f.pos, n); w.radio.send(AW, `Vajra One, ${b.text}.`, { say: `Vajra One, ${b.say}.`, key: 'upd', gap: 34 }); }
-        if (n && this.along(n.pos) < this.axis.line + 14000 && !this.flags.warn) { this.flags.warn = 1; this.say('Guard', `Unidentified aircraft, you are approaching ${this.axis.side}. Turn back immediately.`, { pri: 3 }); }
-        if (n && this.along(n.pos) < this.axis.line) this.declare('line');
+        if (n && this.past(n.pos) > -14000 && !this.flags.warn) { this.flags.warn = 1; this.say('Guard', `Unidentified aircraft, you are approaching ${this.axis.side}. Turn back immediately.`, { pri: 3 }); }
+        if (n && this.past(n.pos) > 0) this.declare('line');
         if (!n && this.wave) this.set('engage');          // the wave is gone (shot down or turned back) before it was declared
       }
     }
@@ -201,7 +210,7 @@ export class ScrambleMission {
         if (R < 9500 && !this.flags.merge) { this.flags.merge = 1; this.say(AW, 'Vajra One, merge, merge.', { pri: 3 }); }
         if (R > 9500) { const b = bra(f.pos, n); w.radio.send(AW, `Vajra One, hostile ${b.text}.`, { say: `Vajra One, hostile, ${b.say}.`, key: 'upd', gap: 26 }); }
         if (!this.flags.wingGo && age > 6 && this.wing?.alive) { this.flags.wingGo = 1; const o = this.alive.find(x => x !== n) ?? n; this.wing.brain.engage(o); this.say(W2, 'Vajra Two, committing on the trailer.', { delay: 2 }); }
-        for (const b of this.alive) if (b.brain.mode === 'egress' && this.along(b.pos) > 118000) { b.gone = true; b.alive = false; this.flags.fled = (this.flags.fled ?? 0) + 1; }
+        for (const b of this.alive) if (b.brain.mode === 'egress' && (this.axis.border ? this.past(b.pos) < -20000 : this.along(b.pos) > 118000)) { b.gone = true; b.alive = false; this.flags.fled = (this.flags.fled ?? 0) + 1; }
         if (this.mode === 'escort') { for (const b of this.alive) if (!b.brain.target && this.vip?.alive && b.brain.mode !== 'egress') b.brain.engage(this.vip); this.escortChecks(); }
       } else if (age > 2 && !this.flags.clean) {
         if (this.wave < this.waves.length) {
@@ -248,6 +257,7 @@ export class ScrambleMission {
   /** Escort nags: stay close, and the VVIP reaching its destination ends the sortie. */
   escortChecks() {
     const w = this.w, v = this.vip; if (!v?.alive) return; const R = v.pos.distanceTo(w.fm.pos);
+    const c = this.close, dt = c.last ? w.time - c.last : 0; c.last = w.time; c.t += dt; if (R < 3000) c.near += dt;
     if (R > 12000) this.say(VIP, `Vajra One, ${VIP}, we have lost sight of you. Request you close up.`, { key: 'far', gap: 45, pri: 2 });
     if (v.pos.distanceTo(this.dest) < 7000 && !this.result) this.finish(true, `${VIP} reached Srinagar safely`);
   }
@@ -288,6 +298,7 @@ export class ScrambleMission {
     if (this.result) return; const w = this.w, f = w.fm, st = w.stats, L = this.landing, items = [];
     const add = (label, pts, max, note) => items.push({ label, pts: Math.round(pts), max, note });
     if (this.mode === 'escort') add('VVIP flight', this.vip?.alive ? 40 : 0, 40, this.vip?.alive ? `${VIP} unharmed${this.vip.health < 1 ? ', but damaged' : ''}` : `${VIP} lost`);
+    if (this.mode === 'escort') { const k = this.close.t ? this.close.near / this.close.t : 0; add('Close escort', 15 * k, 15, `Within 3 km for ${Math.round(k * 100)}% of the flight`); }
     if (this.nBandits) {
       const spawned = this.bandits.length, neutral = spawned - this.alive.length;
       add('Intercept', 40 * neutral / this.nBandits, 40, `${st.kills} by you, ${st.wingKills} by Vajra Two, ${this.flags.fled ?? 0} turned back${spawned < this.nBandits ? `, ${this.nBandits - spawned} never arrived` : ''}`);

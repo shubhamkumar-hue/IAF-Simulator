@@ -1,5 +1,6 @@
 import { NM, FT, KT, DEG, clamp, pad3, bearing } from '../core/math.js';
 import { WEAPONS } from '../data/weapons.js';
+import { BORDERS, nearestOn } from '../data/borders.js';
 
 const S = 512, C = { g: '#6dffb0', dim: '#2f8f66', w: '#e9f4ef', a: '#ffb347', r: '#ff5a4a', b: '#6fc3ff', bg: '#05100d' };
 const F = (n, b = '') => `${b} ${n}px "B612 Mono", Menlo, Consolas, monospace`;
@@ -17,6 +18,16 @@ export class MfdPages {
     // compass rose
     for (let a = 0; a < 360; a += 30) { const r = (a - fm.heading) * DEG, x = Math.sin(r), y = -Math.cos(r); this.text(g, a % 90 ? String(a / 10).padStart(2, '0') : 'NESW'[a / 90], cx + x * (R * 0.75 + 14), cy + y * (R * 0.75 + 14), a % 90 ? C.dim : C.g, 17, 'center'); }
     const at = p => { const dx = p.x - fm.pos.x, dz = p.z - fm.pos.z, d = Math.hypot(dx, dz) * k, r = (bearing(fm.pos, p) - fm.heading) * DEG; return [cx + Math.sin(r) * d, cy - Math.cos(r) * d]; };
+    // LOC and LAC (approximate) from the moving map: dashed red, with ticks on the far side
+    g.save(); g.beginPath(); g.arc(cx, cy, R, 0, 7); g.clip(); g.strokeStyle = 'rgba(255,90,74,.9)'; g.lineWidth = 2.5;
+    for (const b of Object.values(BORDERS)) {
+      g.setLineDash([12, 7]); g.beginPath(); b.pts.forEach(([x, z], i) => { const [px, py] = at({ x, z }); i ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); g.setLineDash([]);
+      g.lineWidth = 1.5; g.beginPath(); const step = Math.max(3000, 26 / k);
+      for (let i = 0; i < b.pts.length - 1; i++) { const [ax, az] = b.pts[i], [bx, bz] = b.pts[i + 1], L = Math.hypot(bx - ax, bz - az); for (let d = step / 2; d < L; d += step) { const p = { x: ax + (bx - ax) * d / L, z: az + (bz - az) * d / L }, n = nearestOn(b, p), [x0, y0] = at(p), [x1, y1] = at({ x: p.x + n.nx * 9 / k, z: p.z + n.nz * 9 / k }); g.moveTo(x0, y0); g.lineTo(x1, y1); } }
+      g.stroke(); g.lineWidth = 2.5;
+      const n = nearestOn(b, fm.pos); if (n.d < sx.rangeNm * NM * 0.95) { const [lx, ly] = at(n); this.text(g, `${b.name} ${Math.round(n.d / NM)}`, lx + 8, ly - 12, C.r, 17, 'left', 'bold'); }
+    }
+    g.restore();
     const st = w.mission?.steer; if (st?.label) { const [x, y] = at(st.pos); g.strokeStyle = C.b; g.setLineDash([6, 6]); g.beginPath(); g.moveTo(cx, cy); g.lineTo(x, y); g.stroke(); g.setLineDash([]); g.strokeRect(x - 6, y - 6, 12, 12); }
     { const [x, y] = at(w.hf.base); g.strokeStyle = C.b; g.beginPath(); g.arc(x, y, 8, 0, 7); g.moveTo(x - 13, y); g.lineTo(x + 13, y); g.stroke(); this.text(g, w.hf.base.tacan, x + 14, y + 14, C.b, 15); }
     for (const t of sx.tracks.values()) {
@@ -24,7 +35,7 @@ export class MfdPages {
       g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 2.5; g.beginPath();
       if (t.iff === 'friend') g.arc(x, y, 8, 0, 7); else if (t.iff === 'hostile') { g.moveTo(x, y - 11); g.lineTo(x + 10, y + 7); g.lineTo(x - 10, y + 7); g.closePath(); } else g.rect(x - 8, y - 8, 16, 16);
       t.own ? g.fill() : g.stroke(); g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(h) * 26, y - Math.cos(h) * 26); g.stroke();
-      this.text(g, Math.round(t.pos.y / FT / 1000), x + 14, y - 12, col, 16);
+      this.text(g, Math.round(t.pos.y / FT / 1000), x + 14, y - 12, col, 16); if (t.type && t.type !== 'UNKNOWN' && t.ent?.T?.short) this.text(g, t.ent.T.short, x + 14, y + 8, col, 14);
       if (t.id === sx.sel) { g.strokeStyle = C.w; g.beginPath(); g.arc(x, y, 18, 0, 7); g.stroke(); }
     }
     g.fillStyle = C.w; g.beginPath(); g.moveTo(cx, cy - 12); g.lineTo(cx + 8, cy + 9); g.lineTo(cx - 8, cy + 9); g.fill();

@@ -269,8 +269,9 @@ export class Audio {
     }, quiet);
     // other aircraft: engine roar and turbine whine, afterburner crackle
     this.sync(this.jv, w.jets.filter(j => !j.gone), MAX_JET_VOICES, JET_RANGE, () => ({ roar: ['noise', 'lowpass', 420, 0.7], whine: ['saw', 'bandpass', 2400, 2.5], ab: ['crackle', 'bandpass', 900, 0.7] }), (j, s) => {
-      const att = 110 / (110 + s.d), big = j.type === 'netra' ? 0.7 : 1, ab = j.afterburner ? 1 : 0, burning = j.dying > 0;
-      return [{ roar: att * big * (0.45 + 0.4 * ab) * (burning ? 0.6 : 1), whine: att * big * 0.05, ab: att * ab * 0.5 + (burning ? att * 0.4 : 0) }, { roar: 420 + ab * 200, whine: 2400, ab: 900 }];
+      // the VVIP 777's two big fans: a deep, heavy rumble with a strong fan buzz; Netra's turboprop-sized jets are quieter
+      const att = 110 / (110 + s.d), vip = j.type === 'vip', big = vip ? 1.7 : j.type === 'netra' ? 0.7 : 1, ab = j.afterburner ? 1 : 0, burning = j.dying > 0;
+      return [{ roar: att * big * (0.45 + 0.4 * ab) * (burning ? 0.6 : 1), whine: att * (vip ? 0.16 : big * 0.05), ab: att * ab * 0.5 + (burning ? att * 0.4 : 0) }, { roar: vip ? 300 : 420 + ab * 200, whine: vip ? 1700 : 2400, ab: 900 }];
     }, quiet);
 
     // cockpit tones: RWR, missile growl, stall

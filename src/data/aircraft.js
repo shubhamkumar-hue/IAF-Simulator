@@ -44,11 +44,16 @@ export const AIRFRAMES = {
 
 /** AI performance envelopes (point-mass model). */
 export const AI_TYPES = {
-  rafale:  { name: 'Rafale', model: 'rafale', nMax: 8, vMax: 560, vCruise: 270, ceiling: 15000, accel: 7.5, rcs: 1.0, radar: 110e3 },
-  tejas:   { name: 'Tejas', model: 'tejas', nMax: 7.5, vMax: 520, vCruise: 260, ceiling: 15000, accel: 6.2, rcs: 0.8, radar: 100e3 },
-  flanker: { name: 'Flanker', model: 'flanker', nMax: 7.5, vMax: 580, vCruise: 265, ceiling: 15500, accel: 7, rcs: 9, radar: 105e3 },
-  netra:   { name: 'NETRA AEW&C', model: 'netra', nMax: 1.8, vMax: 220, vCruise: 195, ceiling: 11000, accel: 1.2, rcs: 30, radar: 330e3 },
-  su30:    { name: 'Su-30MKI', model: 'su30', nMax: 8, vMax: 580, vCruise: 270, ceiling: 16000, accel: 7.5, rcs: 4, radar: 140e3 },
-  mirage:  { name: 'Mirage 2000', model: 'mirage', nMax: 8, vMax: 560, vCruise: 265, ceiling: 16000, accel: 7, rcs: 0.9, radar: 95e3 },
-  vip:     { name: 'VVIP TRANSPORT', model: 'vip', nMax: 2, vMax: 250, vCruise: 215, ceiling: 12500, accel: 1.6, rcs: 25, radar: 0 },
+  rafale:  { name: 'Rafale', short: 'Rafale', model: 'rafale', nMax: 8, vMax: 560, vCruise: 270, ceiling: 15000, accel: 7.5, rcs: 1.0, radar: 110e3 },
+  tejas:   { name: 'Tejas', short: 'Tejas', model: 'tejas', nMax: 7.5, vMax: 520, vCruise: 260, ceiling: 15000, accel: 6.2, rcs: 0.8, radar: 100e3 },
+  flanker: { name: 'Flanker', short: 'Flanker', model: 'flanker', nMax: 7.5, vMax: 580, vCruise: 265, ceiling: 15500, accel: 7, rcs: 9, radar: 105e3 },
+  netra:   { name: 'NETRA AEW&C', short: 'Netra', model: 'netra', nMax: 1.8, vMax: 220, vCruise: 195, ceiling: 11000, accel: 1.2, rcs: 30, radar: 330e3 },
+  su30:    { name: 'Su-30MKI', short: 'Su-30', model: 'su30', nMax: 8, vMax: 580, vCruise: 270, ceiling: 16000, accel: 7.5, rcs: 4, radar: 140e3 },
+  mirage:  { name: 'Mirage 2000', short: 'M2000', model: 'mirage', nMax: 8, vMax: 560, vCruise: 265, ceiling: 16000, accel: 7, rcs: 0.9, radar: 95e3 },
+  vip:     { name: 'AIR INDIA ONE B777', short: 'B777', model: 'vip', nMax: 1.8, vMax: 265, vCruise: 235, ceiling: 13000, accel: 1.8, rcs: 60, radar: 0 },
+  // Opposing types: Pakistan Air Force and PLA Air Force
+  jf17:    { name: 'JF-17 THUNDER', short: 'JF-17', model: 'jf17', nMax: 8, vMax: 520, vCruise: 255, ceiling: 15000, accel: 6.3, rcs: 2, radar: 90e3 },
+  f16:     { name: 'F-16 BLOCK 52', short: 'F-16', model: 'f16', nMax: 9, vMax: 560, vCruise: 265, ceiling: 15200, accel: 7, rcs: 1.2, radar: 105e3 },
+  j10:     { name: 'J-10C', short: 'J-10C', model: 'j10', nMax: 9, vMax: 570, vCruise: 265, ceiling: 16000, accel: 7.2, rcs: 1.5, radar: 110e3 },
+  j11:     { name: 'J-11B', short: 'J-11', model: 'j11', nMax: 7.5, vMax: 580, vCruise: 265, ceiling: 15500, accel: 7, rcs: 9, radar: 105e3 },
 };
