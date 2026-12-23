@@ -12,6 +12,8 @@ There is nothing to install or build. `npm start` needs Python 3, `npm test` nee
 
 ## Sorties and aircraft
 
+- **Operation Snow Leopard** (default): six fast missions back to back, each starting in the air within about 30 km of the enemy. You are rearmed and repositioned between them. The missions: hot intercept of JF-17s at the LOC; a drone swarm heading for Thoise (two hits fail it); kill the PAF Erieye AWACS before it runs home; save Netra from J-10Cs; an Indus patrol that turns into an ambush; then the PLAAF ace squadron, Dragon flight. Random surprises on the way: pop-up groups on your six, extra raids, or Tiger flight (two Rafales) arriving to help.
+- **Endless air defence**: non-stop waves from any direction, bigger and sharper each time. Every third wave adds drones, every fifth is Dragon flight. You are rearmed between waves, and your best wave count is kept.
 - Scramble, On patrol, Landing practice, Free flight.
 - **LOC alert**: air-raid sirens at Leh, scramble, then waves of PAF JF-17s and F-16s from beyond the LOC. They are declared hostile when they cross it. Land when the sector is clear.
 - **VVIP escort**: fly close escort beside Air India One, the VVIP Boeing 777, westbound along the LOC towards Srinagar. PAF JF-17s and F-16s come across the LOC to ambush it. If it is shot down, the sortie fails; staying within 3 km scores extra.

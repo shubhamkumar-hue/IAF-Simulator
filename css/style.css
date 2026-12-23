@@ -46,3 +46,13 @@ dialog{border:0;border-radius:6px;padding:0;background:var(--belly);color:var(--
 #stage #pip{pointer-events:none;inset:auto 14px 14px auto;width:var(--pw,360px);height:var(--ph,216px);border:3px solid #2a353b;border-radius:6px;box-shadow:0 2px 12px rgba(0,0,0,.45)}
 #pip span{position:absolute;left:6px;top:4px;font:600 11px/1 'B612 Mono',monospace;color:#cfe;background:rgba(16,25,30,.7);padding:3px 5px;border-radius:3px}
 #stage #ptt{pointer-events:none;inset:auto auto 150px 50%;width:auto;height:auto;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(150,20,20,.85);color:#fff;font-weight:600}
+
+/* mission banner: stage titles, ambush alerts, wave announcements */
+#banner{position:absolute;left:50%;top:17%;transform:translate(-50%,-12px);min-width:min(460px,80vw);max-width:90vw;padding:12px 26px 13px;text-align:center;background:rgba(14,24,30,.86);border-top:3px solid #6fc3ff;border-radius:4px;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s}
+#banner.show{opacity:1;transform:translate(-50%,0)}
+#banner b{display:block;font-size:clamp(20px,3.2vw,32px);font-weight:700;letter-spacing:.02em;text-transform:uppercase}
+#banner span{display:block;margin-top:4px;font-size:15px;opacity:.9}
+#banner.warn{border-top-color:#ff5a4a}#banner.warn b{color:#ff8a7a;animation:bflash .45s steps(2) 4}
+#banner.good{border-top-color:#6dffb0}#banner.good b{color:#8dffc2}
+#banner.bad{border-top-color:#ffb347}#banner.bad b{color:#ffc56e}
+@keyframes bflash{50%{opacity:.25}}

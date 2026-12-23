@@ -10,6 +10,7 @@ import { radarSees } from '../src/avionics/sensors.js';
 import { Missile } from '../src/weapons/missile.js';
 import { World } from '../src/world.js';
 import { ScrambleMission } from '../src/mission/scramble.js';
+import { OpsMission } from '../src/mission/ops.js';
 import { bra } from '../src/comms/radio.js';
 import { BORDERS, beyond } from '../src/data/borders.js';
 import { Recorder, Replay } from '../src/replay/recorder.js';
@@ -82,6 +83,31 @@ test('missions', 'VVIP escort starts off Air India One\'s wing and scores close 
 });
 test('missions', 'dogfight starts close with weapons free', () => {
   const w = world('dogfight'), m = w.mission; assert.equal(m.phase, 'engage'); assert.equal(w.roe, 'free'); const R = Math.min(...m.alive.map(b => b.pos.distanceTo(w.fm.pos))); assert.ok(R < 25000, `nearest ${R}`);
+});
+// --- Operation Snow Leopard and endless survival
+const ops = (mode, seed = 7) => { const w = new World(hf, sector, { seed }); w.mission = new OpsMission(w, mode, {}); return w; };
+const hold = (w, s, until) => run(w, s, () => { w.fm.pos.y = Math.max(w.fm.pos.y, w.hf.height(w.fm.pos.x, w.fm.pos.z) + 1500); return until?.(); });   // keep the unflown jet off the hills
+test('ops', 'operation: six missions back to back, each starting in the air within 30 km of the enemy', () => {
+  const w = ops('ops'), m = w.mission, near = [];
+  for (let k = 0; k < 6; k++) { hold(w, 40, () => m.alive.length > 0); assert.equal(m.stage, k); assert.ok(!w.fm.wow && w.fm.pos.y > 6000, 'airborne'); near.push(Math.min(...m.alive.map(b => b.pos.distanceTo(w.fm.pos))));
+    killAll(w, m); hold(w, 20, () => m.phase === 'break' || m.result); assert.equal(m.log.at(-1).pts >= 100, true, `mission ${k + 1} won`); hold(w, 10, () => m.stage > k || m.result); }
+  assert.ok(near.every(d => d < 30000), near.map(Math.round).join(', ')); assert.ok(m.result?.ok); assert.equal(m.result.items.length, 7); return `score ${m.result.score}, first contact ${near.map(d => Math.round(d / 1000)).join('/')} km`;
+});
+test('ops', 'drone swarm: two drones reaching Thoise fail that mission and the operation moves on', () => {
+  const w = ops('ops'), m = w.mission; hold(w, 2); killAll(w, m); hold(w, 20, () => m.stage === 1); hold(w, 1);
+  const d = m.alive.filter(b => b.type === 'uav'); for (const j of d.slice(0, 2)) j.pos.set(-15000, j.pos.y, -55000); hold(w, 2, () => m.phase === 'break');
+  assert.equal(m.phase, 'break'); assert.match(m.log.at(-1).note, /Thoise/); hold(w, 10, () => m.stage === 2); assert.equal(m.stage, 2);
+});
+test('ops', 'surprises: the patrol mission springs an ambush from behind', () => {
+  const w = ops('ops'), m = w.mission; let ambush = 0; w.bus.on('banner', b => { if (b.title === 'Ambush!') ambush++; });
+  for (let k = 0; k < 4; k++) { hold(w, 40, () => m.alive.length > 0); killAll(w, m); hold(w, 30, () => m.stage > k); }
+  assert.equal(m.stage, 4); assert.equal(m.alive.length, 0); hold(w, 40, () => m.alive.length > 0); assert.equal(ambush, 1);
+  const f = w.fm, behind = m.alive.filter(b => { const dx = b.pos.x - f.pos.x, dz = b.pos.z - f.pos.z, h = f.vel; return dx * h.x + dz * h.z < 0; }); assert.ok(behind.length >= 2, 'they come from the six');
+});
+test('ops', 'survival: waves keep coming, bigger and from any direction, and the result counts waves', () => {
+  const w = ops('survival', 8), m = w.mission, sizes = [];
+  for (let k = 0; k < 6; k++) { hold(w, 20, () => m.n > k && m.alive.length); sizes.push(m.alive.length); killAll(w, m); hold(w, 20, () => m.n > k + 1); }
+  assert.equal(m.cleared, 6); assert.ok(sizes.at(-1) > sizes[0], sizes.join(',')); m.finish(false, 'Shot down'); assert.match(m.result.title, /Survived 6 waves/); return `wave sizes ${sizes.join(', ')}`;
 });
 test('weapons', 'unlimited: fires without a lock, keeps its stores, and the seeker finds an enemy ahead', () => {
   const w = new World(hf, sector, { seed: 3, unlimited: true }); w.mission = new ScrambleMission(w, 'dogfight', {}); const k = w.weapon, n0 = w.fm.stores[k]; w.sensors.sel = null;

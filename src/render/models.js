@@ -231,7 +231,7 @@ export function mirage(loadout) {
   return g;
 }
 /** Netra AEW&C; without the dorsal radar it doubles as the VVIP transport. */
-export function netra(radar = true) {
+export function netra(radar = true, roundel = null) {
   decals(); const g = new THREE.Group();
   add(g, loft([[-14.6, 0.05, 0.05, -0.4], [-13.8, 0.55, 0.5, -0.3], [-12.4, 1.0, 1.0, -0.05], [-10.8, 1.14, 1.16, 0], [6, 1.14, 1.16, 0], [10, 0.8, 0.85, 0.25], [13.6, 0.2, 0.3, 0.7]], 28), M.white);
   add(g, new THREE.BoxGeometry(1.7, 0.4, 0.5), M.glass, [0, 0.42, -12.9]);
@@ -240,7 +240,7 @@ export function netra(radar = true) {
   both(s => {
     add(g, panel([s * 0.9, -0.8, -2.6, 1.9], [s * 9.8, -0.1, 1.6, 2.9], 0.08), M.white); add(g, loft([[4.8, 0.5, 0.5, 0.45], [5.6, 0.68, 0.68, 0.45], [8, 0.62, 0.62, 0.45], [9.2, 0.4, 0.4, 0.45]], 20, s * 2.0), M.white); add(g, new THREE.CircleGeometry(0.55, 20), M.hole, [s * 2, 0.45, 4.95]);
     add(g, new THREE.BoxGeometry(1.2, 0.15, 1.6), M.white, [s * 1.3, 0.45, 7]); add(g, panel([0, 4.5, 11.6, 13.8], [s * 3.8, 4.5, 13.2, 14.3], 0.07), M.white);
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4).rotateY(s * Math.PI / 2), roundelM); r.position.set(s * 1.17, 0.1, 3.4); g.add(r);
+    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4).rotateY(s * Math.PI / 2), roundel ?? roundelM); r.position.set(s * 1.17, 0.1, 3.4); g.add(r);
     add(g, new THREE.PlaneGeometry(14, 0.16).rotateY(s * Math.PI / 2), M.dark, [s * 1.165, 0.35, -2.5]);
   });
   add(g, panel([0, 0.9, 8.8, 13.2], [0, 4.5, 11.8, 13.9], 0.08), M.white); return g;
@@ -326,6 +326,16 @@ export function j10() {
   return g;
 }
 
+/** Wing Loong style armed drone: slim body, long straight wing, V-tail and a pusher propeller. */
+export function uav() {
+  const g = new THREE.Group(), sk = M.paf, mk = marks();
+  add(g, loft([[-4.6, 0.05, 0.05, 0], [-4.0, 0.42, 0.5, 0.05], [-2.6, 0.55, 0.62, 0.05], [1.5, 0.45, 0.45, 0.05], [4.2, 0.2, 0.2, 0.15]], 20), sk);
+  both(s => { add(g, panel([s * 0.4, 0.15, -0.9, 0.4], [s * 8.5, 0.35, -0.3, 0.3], 0.1), sk); add(g, panel([s * 0.15, 0.25, 3.0, 4.0], [s * 1.6, 1.3, 3.6, 4.2], 0.06), sk);
+    const m = missileMesh('r73'); m.scale.setScalar(0.6); m.position.set(s * 3.2, -0.2, -0.3); g.add(m); decal(g, mk.paf, 0.7, 0.7, [s * 5, 0.4, -0.1], s, true); });
+  const prop = add(g, new THREE.BoxGeometry(2.4, 0.12, 0.05), M.dark, [0, 0.15, 4.35]); g.userData.prop = prop;
+  add(g, new THREE.SphereGeometry(0.42, 12, 8), M.radome, [0, -0.35, -3.0]);
+  return g;
+}
 /** Fuselage paint for the VVIP 777: white, navy cheatline over a red pinstripe sweeping up at the tail, cabin windows, flight-deck glazing. */
 function aioSkin() {
   const m = mat(0xffffff, { roughness: 0.32, metalness: 0.12 });
@@ -365,11 +375,11 @@ export function b777() {
   return g;
 }
 
-export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => b777(), f16: () => f16(), jf17: () => jf17(), j10: () => j10(), j11: () => flanker(false, lo, true) }[t] ?? (() => rafale(lo)))();
+export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => b777(), f16: () => f16(), aew: () => netra(true, marks().paf), uav: () => uav(), jf17: () => jf17(), j10: () => j10(), j11: () => flanker(false, lo, true) }[t] ?? (() => rafale(lo)))();
 
 /** Drive moving parts from state. */
 export function animate(model, s, time) {
-  const u = model.userData; if (u.flames) for (const f of u.flames) { f.visible = s.ab > 0.04; f.userData.flame.uniforms.uP.value = s.ab; f.userData.flame.uniforms.uT.value = time; }
+  const u = model.userData; if (u.prop) u.prop.rotation.z = time * 60; if (u.flames) for (const f of u.flames) { f.visible = s.ab > 0.04; f.userData.flame.uniforms.uP.value = s.ab; f.userData.flame.uniforms.uT.value = time; }
   if (u.gear) { const e = s.gear ?? 0; u.gear.forEach((l, i) => { l.visible = e > 0.02; l.rotation.x = (1 - e) * (i ? 1.5 : -1.5); }); u.light.visible = e > 0.9; }
   if (u.canards) { const p = s.pitchCmd ?? 0, r = s.rollCmd ?? 0; for (const c of u.canards) c.rotation.x = (p * 14 + (s.gear ?? 0) * 6 + (s.lift ? -18 : 0)) * DEG; for (const e of u.elevons) e.m.rotation.x = (p * -12 + (s.flap ?? 0) * -6 + e.s * r * 14) * DEG; }
   if (u.stations && s.stores) for (const k in u.stations) u.stations[k].forEach((m, i) => (m.visible = i < (s.stores[k] ?? 0)));

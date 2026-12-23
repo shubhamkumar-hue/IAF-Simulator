@@ -94,7 +94,7 @@ export class ScrambleMission {
     b.on('airborne', () => { if (this.phase === 'start') { this.set('climb'); this.say(TW, 'Vajra One, airborne. Contact Netra. Good hunting.', { delay: 3 }); } });
     b.on('kill', ({ victim, by }) => {
       if (victim.side === 'red') {
-        if (by?.id === 'player') { w.stats.kills++; this.say(ME, 'Splash one!', { pri: 3 }); } else { w.stats.wingKills++; this.say(W2, 'Vajra Two, splash one!', { pri: 3 }); }
+        if (by?.id === 'player') { w.stats.kills++; this.say(ME, 'Splash one!', { pri: 3 }); } else { w.stats.wingKills++; const cs = by?.side === 'blue' && by.callsign ? by.callsign : W2; this.say(cs, `${cs}, splash one!`, { pri: 3 }); }
         const n = this.alive.length; if (n) this.say(AW, `Vajra, Netra, splash confirmed. ${COUNT[n] ?? n} hostile${n > 1 ? 's' : ''} remain${n > 1 ? '' : 's'}.`, { delay: 2, pri: 2 });
       } else if (victim === this.wing) this.say(AW, 'Vajra One, Netra, Vajra Two is down. Rescue is launching.', { pri: 3 });
       else if (victim === this.vip) { this.say(AW, `All stations, Netra. ${VIP} is down. I say again, ${VIP} is down.`, { pri: 5 }); setTimeoutSim(w, 5, () => this.finish(false, `${VIP}, the VVIP flight, was shot down`)); }
