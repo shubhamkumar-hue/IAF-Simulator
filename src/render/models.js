@@ -77,6 +77,13 @@ function flame(len, r) {
   const mesh = new THREE.Mesh(g, m); mesh.userData.flame = m; mesh.renderOrder = 6; return mesh;
 }
 export function missileMesh(key) {
+  if (key === 'lgb' || key === 'agm') {                                     // Paveway-style bomb with seeker and canards, or a winged ASM
+    const g = new THREE.Group(), L = key === 'lgb' ? 3.9 : 3.9, r = key === 'lgb' ? 0.19 : 0.2, o = key === 'lgb' ? M.olive ?? M.greyD : M.missile;
+    add(g, cyl(r, r * 0.8, L * 0.7), key === 'lgb' ? M.greyD : M.missile, [0, 0, 0.2]); add(g, new THREE.SphereGeometry(r, 14, 10).scale(1, 1, 1.6), M.radome, [0, 0, -L * 0.17]); add(g, cyl(0.08, r * 0.6, 0.7), M.glass, [0, 0, -L * 0.36]);
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, fn = add(g, new THREE.BoxGeometry(key === 'lgb' ? 0.55 : 0.9, 0.02, 0.5), M.greyD); fn.position.set(Math.cos(a) * (r + 0.2), Math.sin(a) * (r + 0.2), L * 0.42); fn.rotation.z = a; const c = add(g, new THREE.BoxGeometry(0.28, 0.02, 0.22), M.greyD); c.position.set(Math.cos(a) * (r + 0.1), Math.sin(a) * (r + 0.1), -L * 0.25); c.rotation.z = a; }
+    return g;
+  }
+  if (key === 'manpad') { const g = new THREE.Group(); add(g, cyl(0.04, 0.04, 1.5), M.olive ?? M.greyD, [0, 0, 0]); return g; }
   const g = new THREE.Group(), L = key === 'meteor' || key === 'r77' || key === 'astra' ? 3.6 : 2.9, r = 0.09;
   add(g, cyl(r, r, L * 0.86), M.missile, [0, 0, L * 0.07]); add(g, new THREE.ConeGeometry(r, L * 0.14, 14).rotateX(-Math.PI / 2), M.radome, [0, 0, -L * 0.43]);
   if (key === 'meteor') both(s => add(g, new THREE.BoxGeometry(0.1, 0.11, L * 0.45), M.greyD, [s * 0.1, -0.08, L * 0.16]));
@@ -92,9 +99,12 @@ function gearLeg(pos, r, twin, len) {
 
 /** Pilot, seat and coaming seen through the clear canopy. */
 function pilot(g, x, y, z) {
+  const n0 = g.children.length; pilotBody(g, x, y, z); (g.userData.pilotParts ??= []).push(...g.children.slice(n0 + 2));          // seat stays, the pilot can be hidden
+}
+function pilotBody(g, x, y, z) {
   add(g, new THREE.BoxGeometry(0.4, 0.72, 0.16), M.dark, [x, y - 0.12, z + 0.36]).rotation.x = -0.22; add(g, new THREE.BoxGeometry(0.3, 0.2, 0.14), M.dark, [x, y + 0.27, z + 0.44]);
   const olive = P_OLIVE; add(g, new THREE.CapsuleGeometry(0.17, 0.2, 4, 12).rotateZ(Math.PI / 2), olive, [x, y - 0.22, z + 0.08]); add(g, new THREE.SphereGeometry(0.155, 18, 14).scale(0.95, 1.05, 1.08), M.white, [x, y + 0.06, z]);
-  add(g, new THREE.SphereGeometry(0.15, 16, 10, 0, Math.PI, 0.9, 1.0).rotateY(Math.PI), M.glass, [x, y + 0.055, z - 0.035]); for (const s of [-1, 1]) { const arm = add(g, new THREE.CapsuleGeometry(0.055, 0.32, 3, 8), olive, [x + s * 0.23, y - 0.38, z - 0.12]); arm.rotation.x = 1.0; }
+  add(g, new THREE.SphereGeometry(0.15, 16, 10, 0, Math.PI, 0.9, 1.0).rotateY(Math.PI), M.glass, [x, y + 0.055, z - 0.035]); add(g, new THREE.ConeGeometry(0.065, 0.11, 10).rotateX(-Math.PI / 2), M.greyD, [x, y - 0.07, z - 0.14]); for (const s of [-1, 1]) { const arm = add(g, new THREE.CapsuleGeometry(0.055, 0.32, 3, 8), olive, [x + s * 0.23, y - 0.38, z - 0.12]); arm.rotation.x = 1.0; }
 }
 const P_OLIVE = mat(0x4b5140, { roughness: 0.95, metalness: 0 });
 
@@ -373,6 +383,76 @@ export function b777() {
   navLights(g, 32.4, 1.2, 11.5);
   for (const y of [3.25, -3.25]) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a })); b.position.set(0, y, -2); g.add(b); }
   return g;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Ground targets and airfield props. Built at real scale around the origin, base on y = 0.
+const GM = {
+  rock: mat(0x7d7266, { roughness: 1, metalness: 0 }), sand: mat(0x9b8b6c, { roughness: 1, metalness: 0 }), olive: mat(0x4f5639, { roughness: 0.95, metalness: 0 }), conc: mat(0x8e8a80, { roughness: 1, metalness: 0 }),
+  tarp: mat(0x6b6a4a, { roughness: 1, metalness: 0 }), crate: mat(0x6e5a3a, { roughness: 0.9, metalness: 0 }), drum: mat(0x3f4a33, { roughness: 0.6, metalness: 0.4 }), steel: mat(0x50565a, { roughness: 0.5, metalness: 0.7 }),
+  burnt: mat(0x1a1715, { roughness: 1, metalness: 0 }), skinM: mat(0xb08060, { roughness: 0.8, metalness: 0 }), hiviz: mat(0xd8e23a, { roughness: 0.8, metalness: 0 }), roof: mat(0x6d7468, { roughness: 0.9, metalness: 0.2 }),
+};
+HOT.push(GM.olive, GM.tarp, GM.crate, GM.drum, GM.steel, GM.conc, GM.sand);                       // warm in the targeting pod's thermal picture
+const box = (g, w, h, d, m, x, y, z, ry = 0) => { const b = add(g, new THREE.BoxGeometry(w, h, d), m, [x, y + h / 2, z]); b.rotation.y = ry; return b; };
+const person = (g, x, z, m = GM.olive, ry = 0) => { const p = new THREE.Group(); add(p, new THREE.CapsuleGeometry(0.24, 0.9, 4, 8), m, [0, 0.85, 0]); add(p, new THREE.SphereGeometry(0.15, 10, 8), GM.skinM, [0, 1.62, 0]); p.position.set(x, 0, z); p.rotation.y = ry; g.add(p); return p; };
+function sangarWall(g, r, h, n = 14) { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (i === 0) continue; const s = add(g, new THREE.DodecahedronGeometry(0.55 + (i % 3) * 0.12, 0), GM.rock, [Math.cos(a) * r, h * 0.45, Math.sin(a) * r]); s.scale.set(1.4, h, 1); s.rotation.y = -a; } }
+/** One mesh group per ground-target kind. userData.turret (if any) yaws towards the shooter's aim. */
+export function groundModel(kind) {
+  const g = new THREE.Group(), u = g.userData;
+  if (kind === 'sangar') { sangarWall(g, 3, 1.1); box(g, 2.5, 0.1, 2, GM.tarp, 0, 1.2, 0); person(g, 0.6, -0.4); }
+  else if (kind === 'bunker' || kind === 'hq') { const L = kind === 'hq' ? 12 : 8; box(g, L, 2.6, 6, GM.conc, 0, 0, 0); box(g, L + 1, 0.8, 7, GM.sand, 0, 2.6, 0); box(g, L * 0.6, 0.4, 0.2, M.hole, 0, 1.6, -3.05); if (kind === 'hq') { add(g, new THREE.CylinderGeometry(0.05, 0.08, 9, 6), GM.steel, [3, 7.5, 1]); box(g, 3, 1.6, 2.4, GM.tarp, -8, 0, 2); } }
+  else if (kind === 'camp') for (let i = 0; i < 5; i++) { const t = add(g, new THREE.ConeGeometry(2.6, 2.8, 4), GM.tarp, [(i % 3) * 7 - 7, 1.4, Math.floor(i / 3) * 7 - 3]); t.rotation.y = Math.PI / 4 + i * 0.2; t.scale.set(1.3, 1, 1); box(g, 1.2, 1, 1.2, GM.crate, (i % 3) * 7 - 4.5, 0, Math.floor(i / 3) * 7 - 1); }
+  else if (kind === 'dump') { for (let i = 0; i < 12; i++) box(g, 1.6, 1, 1.1, GM.crate, (i % 4) * 1.8 - 2.7, Math.floor(i / 8), Math.floor(i / 4) % 2 * 1.3 - 0.6); for (let i = 0; i < 10; i++) add(g, new THREE.CylinderGeometry(0.3, 0.3, 0.9, 10), GM.drum, [4 + (i % 4) * 0.7, 0.45, (Math.floor(i / 4)) * 0.7 - 0.7]); add(g, new THREE.PlaneGeometry(13, 8).rotateX(-Math.PI / 2), GM.tarp, [0.8, 2.3, 0]); }
+  else if (kind === 'artillery') { add(g, cyl(0.12, 0.09, 5.5, 10), GM.olive, [0, 1.6, -2.4]).rotation.x = -0.35; box(g, 1.6, 0.9, 2.2, GM.olive, 0, 0.5, 0); for (const s of [-1, 1]) add(g, new THREE.CylinderGeometry(0.55, 0.55, 0.3, 14).rotateZ(Math.PI / 2), M.tyre, [s * 1.05, 0.55, 0.2]); for (const s of [-1, 1]) { const t = box(g, 0.2, 0.2, 3.6, GM.olive, s * 0.6, 0.15, 2.2); t.rotation.y = s * 0.25; } sangarWall(g, 4.5, 0.9, 16); }
+  else if (kind === 'aaa') { sangarWall(g, 3.6, 1, 16); const t = new THREE.Group(); t.position.y = 1.1; g.add(t); box(t, 1.4, 0.8, 1.6, GM.olive, 0, 0, 0); for (const s of [-1, 1]) { const b = add(t, cyl(0.06, 0.05, 2.6, 8), GM.steel, [s * 0.28, 1.2, -1.1]); b.rotation.x = -0.75; } person(t, 0.9, 0.5); u.turret = t; }
+  else if (kind === 'sam') { person(g, 0, 0, GM.olive); person(g, 1.1, 0.6, GM.olive, 0.6); const tube = add(g, cyl(0.07, 0.07, 1.5, 8), GM.olive, [0.25, 1.55, -0.2]); tube.rotation.x = -0.5; sangarWall(g, 2.4, 0.7, 10); }
+  else if (kind === 'helipad') { add(g, new THREE.CircleGeometry(9, 24).rotateX(-Math.PI / 2), GM.conc, [0, 0.05, 0]); }
+  g.traverse(x => { if (x.isMesh) x.castShadow = x.receiveShadow = true; });
+  return g;
+}
+/** Burnt-out remains: everything charred and slumped. */
+export function wreck(g) { g.traverse(x => { if (x.isMesh) x.material = GM.burnt; }); g.scale.y = 0.45; g.rotation.z = 0.08; }
+/** ORP props for the scramble: readiness hut, boarding ladder and two ground crew. Local frame: jet at the origin, nose to -z. */
+export function orpProps(eye, base = 'Leh') {
+  const g = new THREE.Group(), hut = new THREE.Group(); hut.position.set(-52, 0, 26); g.add(hut);
+  box(hut, 10, 3.2, 6, GM.conc, 0, 0, 0); box(hut, 11, 0.3, 7, GM.roof, 0, 3.2, 0); box(hut, 0.1, 2.2, 1.2, M.dark, 5.02, 0, 1); box(hut, 0.1, 1, 2.2, M.glass, 5.02, 1.3, -1.6);          // door and window face the jet
+  const sign = decalTexture((c, w, h) => { c.fillStyle = '#e9e4d6'; c.fillRect(0, 0, w, h); c.fillStyle = '#1b2a6b'; c.font = 'bold 40px Saira, Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('ORP  ·  ' + base.toUpperCase(), w / 2, h / 2); }, 256, 64);
+  add(hut, new THREE.PlaneGeometry(4, 1).rotateY(Math.PI / 2), new THREE.MeshStandardMaterial({ map: sign }), [5.06, 3.9, 0]);
+  const lad = new THREE.Group(); lad.position.set(-1.6, 0, eye[2] + 0.2); lad.rotation.z = -0.32; g.add(lad);
+  for (const s of [-0.22, 0.22]) box(lad, 0.06, 3.1, 0.06, GM.hiviz, 0, 0, s); for (let i = 0; i < 8; i++) box(lad, 0.05, 0.05, 0.44, GM.steel, 0, 0.3 + i * 0.36, 0);
+  g.userData.crew = [person(g, -3.2, eye[2] + 2.5, GM.hiviz, 0.8), person(g, 2.8, -1, GM.hiviz, -1.2)];
+  for (const s of [-1, 1]) box(g, 0.5, 0.25, 0.3, GM.hiviz, s * 2.25, 0, 1.9);
+  g.traverse(x => { if (x.isMesh) x.castShadow = true; });
+  return g;
+}
+
+/** IAF fighter pilot on foot: flight suit, G-suit, life vest and harness, white helmet with dark visor and oxygen mask. Jointed for running and climbing. */
+const PF = {
+  suit: mat(0x5b6347, { roughness: 0.95, metalness: 0 }), gs: mat(0x707152, { roughness: 0.95, metalness: 0 }), vest: mat(0x8a7f45, { roughness: 0.9, metalness: 0 }), strap: mat(0x22262a, { roughness: 0.8, metalness: 0 }),
+  helmet: mat(0xe9ebe6, { roughness: 0.35, metalness: 0.05 }), visor: new THREE.MeshStandardMaterial({ color: 0x15120a, metalness: 0.9, roughness: 0.08 }), mask: mat(0x5c6166, { roughness: 0.6, metalness: 0.1 }),
+  boot: mat(0x141414, { roughness: 0.7, metalness: 0 }), glove: mat(0x2e2a24, { roughness: 0.8, metalness: 0 }), patch: mat(0x2a5bd7, { roughness: 0.8, metalness: 0 }),
+};
+const limb = (parent, x, y, z, len, r, m, endM) => { const j = new THREE.Group(); j.position.set(x, y, z); parent.add(j); add(j, new THREE.CapsuleGeometry(r, len - 2 * r, 4, 10), m, [0, -len / 2, 0]); const end = new THREE.Group(); end.position.y = -len; j.add(end); return { j, end }; };
+export function pilotFigure() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); const u = g.userData;
+  add(body, new THREE.CapsuleGeometry(0.19, 0.42, 4, 12), PF.suit, [0, 1.26, 0]); add(body, new THREE.BoxGeometry(0.42, 0.34, 0.27), PF.vest, [0, 1.36, 0]);                       // torso, life vest
+  for (const s of [-1, 1]) { add(body, new THREE.BoxGeometry(0.05, 0.5, 0.29), PF.strap, [s * 0.1, 1.3, 0]); } add(body, new THREE.BoxGeometry(0.44, 0.06, 0.3), PF.strap, [0, 1.12, 0]);   // harness
+  add(body, new THREE.PlaneGeometry(0.1, 0.07), PF.patch, [-0.12, 1.47, -0.14]).rotation.y = Math.PI;
+  add(body, new THREE.CapsuleGeometry(0.17, 0.12, 4, 12), PF.gs, [0, 1.0, 0]);                                                                                                         // G-suit at the hips
+  const head = new THREE.Group(); head.position.y = 1.68; body.add(head);
+  add(head, new THREE.SphereGeometry(0.155, 18, 14).scale(0.98, 1.05, 1.12), PF.helmet, [0, 0.03, 0]); add(head, new THREE.SphereGeometry(0.157, 16, 10, Math.PI * 1.12, Math.PI * 0.76, 0.85, 0.75), PF.visor, [0, 0.03, 0]);
+  add(head, new THREE.ConeGeometry(0.075, 0.12, 12).rotateX(-Math.PI / 2), PF.mask, [0, -0.07, -0.15]); const hose = add(head, new THREE.CylinderGeometry(0.02, 0.02, 0.32, 6), PF.strap, [0.05, -0.22, -0.1]); hose.rotation.x = 0.5;
+  add(head, new THREE.BoxGeometry(0.04, 0.05, 0.06), PF.helmet, [0, 0.19, -0.1]);
+  u.arms = [-1, 1].map(s => { const a = limb(body, s * 0.25, 1.5, 0, 0.3, 0.06, PF.suit), f = limb(a.end, 0, 0, 0, 0.28, 0.055, PF.suit); add(f.end, new THREE.SphereGeometry(0.05, 8, 6), PF.glove, [0, 0, 0]); return { s, a: a.j, f: f.j }; });
+  u.legs = [-1, 1].map(s => { const t = limb(body, s * 0.11, 0.98, 0, 0.45, 0.085, PF.gs), c = limb(t.end, 0, 0, 0, 0.44, 0.07, PF.gs); add(c.end, new THREE.BoxGeometry(0.11, 0.1, 0.26), PF.boot, [0, -0.02, -0.06]); return { s, t: t.j, c: c.j }; });
+  u.body = body; g.traverse(x => { if (x.isMesh) x.castShadow = true; }); return g;
+}
+/** Run cycle, ladder climb, or standing. t = time, kind = 'run' | 'climb' | 'stand'. */
+export function animatePilot(p, kind, t) {
+  const u = p.userData, w = kind === 'run' ? t * 9.5 : t * 4;
+  for (const L of u.legs) { const ph = Math.sin(w + (L.s > 0 ? Math.PI : 0)); L.t.rotation.x = kind === 'run' ? ph * 0.85 : kind === 'climb' ? -0.6 + ph * 0.45 : 0; L.c.rotation.x = kind === 'run' ? Math.max(0, -Math.cos(w + (L.s > 0 ? Math.PI : 0))) * 1.3 + 0.15 : kind === 'climb' ? 0.9 : 0; }
+  for (const A of u.arms) { const ph = Math.sin(w + (A.s > 0 ? 0 : Math.PI)); A.a.rotation.x = kind === 'run' ? ph * 0.9 : kind === 'climb' ? -2.6 + ph * 0.35 : 0; A.f.rotation.x = kind === 'run' ? -1.25 : kind === 'climb' ? -0.3 : -0.1; A.a.rotation.z = A.s * 0.08; }
+  u.body.rotation.x = kind === 'run' ? -0.22 : kind === 'climb' ? 0.1 : 0; u.body.position.y = kind === 'run' ? Math.abs(Math.sin(w)) * 0.07 : 0;
 }
 
 export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => b777(), f16: () => f16(), aew: () => netra(true, marks().paf), uav: () => uav(), jf17: () => jf17(), j10: () => j10(), j11: () => flanker(false, lo, true) }[t] ?? (() => rafale(lo)))();

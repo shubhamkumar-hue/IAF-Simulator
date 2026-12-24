@@ -12,11 +12,26 @@ class Grid {
 /** Ground truth for physics, sensors and rendering: coarse sector DEM + fine airfield DEM + graded runway. */
 export class Heightfield {
   constructor(coarse, fine, base) {
-    this.coarse = coarse; this.fine = fine; this.base = base;
+    this.coarse = coarse; this.fine = fine; this.base = base; base.axis = dirFrom(base.heading); this.bases = [base];
     this.half = coarse.size * coarse.mpp / 2;
     this.fineHalf = fine.size * fine.mpp / 2;
-    this.axis = dirFrom(base.heading);
+    this.axis = base.axis;
   }
+  /** The airfield the current sortie flies from: runway coordinates, guidance and the ORP all follow it. */
+  setBase(b) { this.base = b; this.axis = b.axis; }
+  /**
+   * Add a forward airfield from its position. Its runway is laid along the flattest line through the valley floor
+   * (unless a heading is given) and graded into the terrain like Leh's.
+   */
+  addBase(d) {
+    const raw = (x, z) => this.raw(x, z), L = d.length;
+    let hdg = d.heading;
+    if (hdg == null) { let best = Infinity; for (let h = 0; h < 180; h += 2) { const a = dirFrom(h); let v = 0, m = 0; const hs = []; for (let k = -6; k <= 6; k++) hs.push(raw(d.x + a.x * L * k / 12, d.z + a.z * L * k / 12)); m = hs.reduce((p, q) => p + q, 0) / hs.length; for (const q of hs) v += (q - m) ** 2; if (v < best) { best = v; hdg = h; } } }
+    const a = dirFrom(hdg), lo = raw(d.x - a.x * L / 2, d.z - a.z * L / 2), hi = raw(d.x + a.x * L / 2, d.z + a.z * L / 2), mid = raw(d.x, d.z), sl = Math.max(-L * 0.012, Math.min(L * 0.012, hi - lo));
+    const b = { width: 45, ...d, heading: hdg, elevLow: mid - sl / 2, elevHigh: mid + sl / 2, landing: rwy(hdg), takeoff: rwy(hdg + 180), approach: { glide: 3.2, offsetCourse: hdg, turnDist: 2000, aim: 300, length: 24000 }, axis: a };
+    this.bases.push(b); return b;
+  }
+  raw(x, z) { const e = this.fineHalf - Math.max(Math.abs(x), Math.abs(z)); if (e <= 0) return this.coarse.sample(x, z); const h = this.fine.sample(x, z); return e < 1600 ? lerp(this.coarse.sample(x, z), h, smooth(0, 1600, e)) : h; }
   /** io = { json(url), png(url, size, onProgress) -> {data, stride} }, so Node tests and browsers share this. */
   static async load(url, io, base, onProgress = () => {}) {
     const dir = url.slice(0, url.lastIndexOf('/') + 1), meta = await io.json(url);
@@ -38,21 +53,18 @@ export class Heightfield {
     const b = this.base, a = this.axis;
     return { x: b.x + a.x * s - a.z * o, z: b.z + a.z * s + a.x * o };
   }
-  runwayElev(s) { const b = this.base; return lerp(b.elevLow, b.elevHigh, s / b.length + 0.5); }
+  runwayElev(s, b = this.base) { return lerp(b.elevLow, b.elevHigh, s / b.length + 0.5); }
   onRunway(x, z) {
     const { s, o } = this.runwayCoords(x, z);
     return Math.abs(s) < this.base.length / 2 + 60 && Math.abs(o) < this.base.width / 2 + 4;
   }
   height(x, z) {
-    let h;
-    const e = this.fineHalf - Math.max(Math.abs(x), Math.abs(z));
-    if (e <= 0) return this.coarse.sample(x, z);
-    h = this.fine.sample(x, z);
-    if (e < 1600) h = lerp(this.coarse.sample(x, z), h, smooth(0, 1600, e));
-    if (Math.abs(x) < 2600 && Math.abs(z) < 2600) {
-      const { s, o } = this.runwayCoords(x, z), L = this.base.length / 2;
+    let h = this.raw(x, z);
+    for (const b of this.bases) {                                         // every airfield's runway is graded into the ground
+      const dx = x - b.x, dz = z - b.z, L = b.length / 2; if (Math.abs(dx) > L + 600 || Math.abs(dz) > L + 600) continue;
+      const s = dx * b.axis.x + dz * b.axis.z, o = -dx * b.axis.z + dz * b.axis.x;
       const w = (1 - smooth(130, 420, Math.abs(o))) * (1 - smooth(L + 120, L + 500, Math.abs(s)));
-      if (w > 0) h = lerp(h, this.runwayElev(clamp(s, -L - 200, L + 200)), w);
+      if (w > 0) h = lerp(h, this.runwayElev(clamp(s, -L - 200, L + 200), b), w);
     }
     return h;
   }
@@ -72,3 +84,5 @@ export class Heightfield {
     return true;
   }
 }
+
+const rwy = h => String(Math.round((((h % 360) + 360) % 360) / 10) || 36).padStart(2, '0');

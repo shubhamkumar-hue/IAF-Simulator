@@ -23,7 +23,8 @@ export class FlightModel {
     this.gearDown = true; this.gear = 1; this.flapsAuto = true; this.flapsDown = true; this.flap = 1;
     this.airbrake = 0; this.rpm = 0.3; this.ab = 0;
     this.fuel = airframe.fuel; this.tanks = loadout.tanks; this.tankFuel = loadout.tanks * TANK.fuel;
-    this.arms = airframe.arms; this.stores = { [airframe.arms.bvr]: loadout.weapons.bvr, [airframe.arms.wvr]: loadout.weapons.wvr }; this.full = { ...this.stores };
+    this.arms = airframe.arms; this.stores = { [airframe.arms.bvr]: loadout.weapons.bvr, [airframe.arms.wvr]: loadout.weapons.wvr }; for (const k of ['lgb', 'agm']) if (loadout.weapons[k]) this.stores[k] = loadout.weapons[k];
+    this.engineOn = true; this.startRpm = 0; this.full = { ...this.stores };   // a cold jet on the ORP has engineOn false until the start sequence spools it up
     this.fuelMax = this.fuel + this.tankFuel;
     this.damage = { engineL: 1, engineR: 1, controls: 1, fuelLeak: 0, radar: 1 };
     this.wow = false; this.crashed = null; this.gLoad = 1; this.alpha = 0; this.beta = 0;
@@ -75,14 +76,14 @@ export class FlightModel {
     const eng = (this.damage.engineL + this.damage.engineR) / 2;
     const hasFuel = this.fuelTotal > 0;
     const dry = clamp(c.throttle / 0.8), abCmd = clamp((c.throttle - 0.8) / 0.2);
-    this.rpm = lag(this.rpm, hasFuel ? 0.3 + 0.7 * dry : 0, this.rpm < 0.7 ? 1.6 : 0.7, dt);
+    this.rpm = this.engineOn ? lag(this.rpm, hasFuel ? 0.3 + 0.7 * dry : 0, this.rpm < 0.7 ? 1.6 : 0.7, dt) : lag(this.rpm, this.startRpm, 2.2, dt);
     this.ab = lag(this.ab, hasFuel && this.rpm > 0.93 && c.throttle > 0.82 ? 0.25 + 0.75 * abCmd : 0, 0.35, dt);
     const lapse = Math.pow(atm.sigma, 0.75) * (1 - 0.18 * mach + 0.42 * Math.min(mach, 1.7) ** 2);
     const spool = clamp((this.rpm - 0.3) / 0.7);
-    const dryT = a.thrustDry * (0.04 + 0.96 * spool ** 1.4) * lapse * eng * (hasFuel ? 1 : 0);
+    const dryT = a.thrustDry * (0.04 + 0.96 * spool ** 1.4) * lapse * eng * (hasFuel && this.engineOn ? 1 : 0);
     const abT = (a.thrustAB - a.thrustDry) * this.ab * lapse * eng;
     const thrust = dryT + abT;
-    const flow = dryT * a.sfcDry + (this.ab > 0.05 ? (dryT + abT) * a.sfcAB * this.ab : 0) + (hasFuel ? 0.12 : 0);
+    const flow = dryT * a.sfcDry + (this.ab > 0.05 ? (dryT + abT) * a.sfcAB * this.ab : 0) + (hasFuel && this.engineOn ? 0.12 : 0);
     let burn = (flow + this.damage.fuelLeak) * dt;
     const ext = Math.min(burn, this.tankFuel); this.tankFuel -= ext; this.fuel = Math.max(0, this.fuel - (burn - ext));
     this.fuelFlow = flow;

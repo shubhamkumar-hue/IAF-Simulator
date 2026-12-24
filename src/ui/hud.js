@@ -17,7 +17,7 @@ export class Hud {
   col(c) { this.g.strokeStyle = this.g.fillStyle = c; }
 
   draw(world, cam, mode, opt) {
-    const g = this.g; g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.clearRect(0, 0, this.w, this.h); if (mode === 'map' || opt.hidden) return;
+    const g = this.g; g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.clearRect(0, 0, this.w, this.h); if (mode === 'map' || mode === 'scene' || opt.hidden) return;
     this.cam = cam; this.inv = cam.quaternion.clone().conjugate(); this.f = this.h / 2 / Math.tan(cam.fov * DEG / 2); this.fs = clamp(Math.min(this.h, this.w * 1.3) / 52, 11, 17); g.lineWidth = 2; g.lineJoin = 'round'; g.shadowColor = 'rgba(0,14,8,.95)'; g.shadowBlur = 4 * this.dpr;
     const f = world.fm; nose.set(0, 0, -1).applyQuaternion(f.quat); this.col(G);
     if (mode === 'cockpit') { const n = this.proj(nose), off = Math.acos(clamp(nose.dot(u.set(0, 0, -1).applyQuaternion(cam.quaternion)), -1, 1)) / DEG; this.ladder(f, n); if (off < 21) this.hud(world, n); else this.hmd(world); this.targets(world, true); this.guidance(world); this.alerts(world); }
@@ -87,7 +87,26 @@ export class Hud {
       if (on) { if (t.iff === 'friend') { g.beginPath(); g.arc(x, y, s * 0.8, 0, 7); g.stroke(); if (R0 < 40000) this.t(t.ent.callsign, x, y - s - 9, 'center', 0.72); } else { if (!t.own) g.setLineDash([4, 3]); g.strokeRect(x - s, y - s, s * 2, s * 2); g.setLineDash([]); if (w.sensors.stt && sel) this.line(x, y - s - 5, x + 5, y - s, x, y - s + 5, x - 5, y - s, x, y - s - 5); if (sel || !mono) this.t(`${(R0 / NM).toFixed(1)} ${Math.round(t.pos.y / FT / 1000)}K`, x, y + s + this.fs * 0.9, 'center', 0.85); if (sel) this.t(t.iff === 'hostile' ? 'HOSTILE' : 'UNKNOWN', x, y - s - this.fs * 0.8, 'center', 0.75); } }
       else if (sel) { const a = Math.atan2(y - this.h / 2, x - this.w / 2), r = Math.min(this.w, this.h) * 0.3, px = this.w / 2 + Math.cos(a) * r, py = this.h / 2 + Math.sin(a) * r; g.save(); g.translate(px, py); g.rotate(a); g.beginPath(); g.moveTo(14, 0); g.lineTo(-6, 8); g.lineTo(-6, -8); g.fill(); g.restore(); this.t((R0 / NM).toFixed(1), px - Math.cos(a) * 26, py - Math.sin(a) * 20, 'center', 0.85); }
     }
+    this.ground(w);
     for (const m of w.missiles) { if (m.target !== w.playerEnt) continue; const [x, y, ok] = this.at(m.pos); if (!ok) continue; this.col(R); this.line(x - 7, y - 7, x + 7, y + 7); this.line(x + 7, y - 7, x - 7, y + 7); }
+    this.col(G);
+  }
+  /** Known ground targets: small squares on the terrain, the selected one boxed with the release cue for the bomb or missile. */
+  ground(w) {
+    const g = this.g, f = w.fm, sel = w.gtarget, ag = WEAPONS[w.weapon]?.ground; if (!w.ground.length) return;
+    for (const t of w.ground) {
+      if (!t.known) continue; const R0 = t.pos.distanceTo(f.pos); if (R0 > 45000 && t !== sel) continue; const [x, y, ok] = this.at(t.pos); if (!ok) continue; const on = x > 10 && x < this.w - 10 && y > 10 && y < this.h - 10; if (!on) continue;
+      const s = t === sel ? this.fs * 0.95 : this.fs * 0.42; this.col(!t.alive ? 'rgba(160,170,165,.6)' : t.K.threat ? A : R);
+      if (!t.alive) { this.line(x - s, y - s, x + s, y + s); this.line(x + s, y - s, x - s, y + s); continue; }
+      g.strokeRect(x - s, y - s, s * 2, s * 2); if (t.K.threat) this.t(t.kind === 'sam' ? 'SAM' : 'AAA', x, y - s - 8, 'center', 0.7);
+      if (t === sel) { this.line(x, y - s, x, y - s - 6); this.line(x, y + s, x, y + s + 6); this.t(t.name, x, y - s - this.fs * 0.9, 'center', 0.8, 'bold'); this.t(`${(R0 / 1000).toFixed(1)} KM`, x, y + s + this.fs * 0.9, 'center', 0.85); }
+    }
+    if (ag && sel) {
+      const r = w.agRange(); if (!r) return; const cx = this.w / 2, y = this.h * 0.73, inR = r.inRange, bl = Math.floor(w.time * 4) % 2; this.col(inR ? G : A);
+      this.t(`${WEAPONS[w.weapon].short}  RNG ${(r.R / 1000).toFixed(1)} / MAX ${(r.max / 1000).toFixed(1)} KM`, cx, y, 'center', 0.95, 'bold');
+      this.t(inR ? (bl ? 'IN RANGE · RELEASE' : '') : r.off > WEAPONS[w.weapon].gimbal * 0.9 ? 'TURN TOWARDS TARGET' : r.R > r.max ? (w.weapon === 'lgb' ? 'CLOSE IN OR CLIMB' : 'CLOSE IN') : '', cx, y + this.fs * 1.3, 'center', 1.0, 'bold');
+      const lim = Math.min(this.w, this.h) * 0.2; g.strokeRect(cx - lim * 0.5, y - this.fs * 3.2, lim, 5); g.fillRect(cx - lim * 0.5, y - this.fs * 3.2, lim * clamp(r.max / Math.max(r.R, 1)), 5);
+    }
     this.col(G);
   }
   guidance(w) {
@@ -117,7 +136,7 @@ export class Hud {
   podView(w) {
     const g = this.g, cx = this.w / 2, cy = this.h / 2, t = w.sensors.target, fs = this.fs; this.col(W); this.line(cx - 90, cy, cx - 18, cy); this.line(cx + 18, cy, cx + 90, cy); this.line(cx, cy - 90, cx, cy - 18); this.line(cx, cy + 18, cx, cy + 90); g.strokeRect(cx - 16, cy - 12, 32, 24);
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) this.line(cx + a * this.w * 0.3, cy + b * this.h * 0.32, cx + a * (this.w * 0.3 - 30), cy + b * this.h * 0.32); const x = cx - this.w * 0.3, y = cy - this.h * 0.32; d_.set(0, 0, -1).applyQuaternion(this.cam.quaternion);
-    this.t('TGP  WHOT', x, y - fs, 'left', 1.05, 'bold'); this.t(`AZ ${pad3(headingOf(d_))}  EL ${(Math.asin(d_.y) / DEG).toFixed(0)}`, cx + this.w * 0.3, y - fs, 'right'); this.t(t ? `POINT TRACK  ${t.type}` : 'SLEW: DRAG TO AIM', x, cy + this.h * 0.32 + fs, 'left'); if (t) this.t(`${(t.pos.distanceTo(w.fm.pos) / NM).toFixed(1)} NM`, cx + this.w * 0.3, cy + this.h * 0.32 + fs, 'right'); this.t(`FOV ${this.cam.fov.toFixed(this.cam.fov < 1 ? 2 : 1)}°`, cx, y - fs, 'center'); this.alerts(w);
+    this.t('TGP  WHOT', x, y - fs, 'left', 1.05, 'bold'); this.t(`AZ ${pad3(headingOf(d_))}  EL ${(Math.asin(d_.y) / DEG).toFixed(0)}`, cx + this.w * 0.3, y - fs, 'right'); const gt = WEAPONS[w.weapon]?.ground ? w.gtarget : null; this.t(gt ? `LASER TRACK  ${gt.name}${gt.alive ? '' : '  DESTROYED'}` : t ? `POINT TRACK  ${t.type}` : 'SLEW: DRAG TO AIM', x, cy + this.h * 0.32 + fs, 'left'); if (gt) { this.t(`${(gt.pos.distanceTo(w.fm.pos) / 1000).toFixed(1)} KM`, cx + this.w * 0.3, cy + this.h * 0.32 + fs * 2.2, 'right'); if (Math.floor(w.time * 3) % 2) this.t('L', cx + 24, cy - 18, 'left', 1.1, 'bold'); } if (t) this.t(`${(t.pos.distanceTo(w.fm.pos) / NM).toFixed(1)} NM`, cx + this.w * 0.3, cy + this.h * 0.32 + fs, 'right'); this.t(`FOV ${this.cam.fov.toFixed(this.cam.fov < 1 ? 2 : 1)}°`, cx, y - fs, 'center'); this.alerts(w);
   }
 }
 const d_ = new THREE.Vector3();

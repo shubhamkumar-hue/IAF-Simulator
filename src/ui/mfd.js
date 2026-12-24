@@ -50,7 +50,7 @@ export class MfdPages {
     // planform
     g.strokeStyle = C.dim; g.lineWidth = 2; g.beginPath(); for (const [i, p] of [[0, -120], [13, -80], [16, -44], [42, -34], [18, -26], [24, -10], [96, 62], [96, 82], [24, 88], [14, 112]].entries()) i ? g.lineTo(256 + p[0], 160 + p[1]) : g.moveTo(256, 160 + p[1]); g.stroke(); g.beginPath(); for (const [i, p] of [[0, -120], [13, -80], [16, -44], [42, -34], [18, -26], [24, -10], [96, 62], [96, 82], [24, 88], [14, 112]].entries()) i ? g.lineTo(256 - p[0], 160 + p[1]) : g.moveTo(256, 160 + p[1]); g.stroke();
     const row = (k, n, tot, y) => { const on = w.weapon === k, c = on ? C.w : n ? C.g : C.dim; if (on) { g.fillStyle = 'rgba(109,255,176,.16)'; g.fillRect(8, y - 17, 236, 34); } this.text(g, k === 'gun' ? 'GUN 30' : WEAPONS[k].name, 16, y, c, 22, 'left', on ? 'bold' : ''); this.text(g, tot ? `${n}/${tot}` : n, 236, y, c, 22, 'right'); };
-    [f.arms.bvr, f.arms.wvr].forEach((k, i) => row(k, f.stores[k] ?? 0, f.full[k], 300 + i * 38)); row('gun', w.gunRounds, 0, 376);
+    const ks = [f.arms.bvr, f.arms.wvr, 'lgb', 'agm'].filter(k => f.full[k]); ks.forEach((k, i) => row(k, f.stores[k] ?? 0, f.full[k], 296 - Math.max(0, ks.length - 2) * 34 + i * 34)); row('gun', w.gunRounds, 0, 376);
     this.text(g, `CHAFF ${w.cm.chaff}`, 16, 420, w.cm.chaff < 8 ? C.a : C.g, 20); this.text(g, `FLARE ${w.cm.flare}`, 16, 448, w.cm.flare < 8 ? C.a : C.g, 20); this.text(g, f.tanks ? `TANKS ${Math.round(f.tankFuel)}` : 'TANKS NONE', 16, 480, f.tanks ? C.g : C.dim, 20);
     // engines and fuel
     const bar = (x, v, l, c) => { g.strokeStyle = C.dim; g.strokeRect(x, 296, 30, 150); g.fillStyle = c; g.fillRect(x + 2, 444 - 146 * clamp(v), 26, 146 * clamp(v)); this.text(g, l, x + 15, 464, C.w, 15, 'center'); };

@@ -39,7 +39,7 @@ let nextId = 1;
 export class Missile {
   constructor(key, shooter, target, pos, vel) {
     this.id = 'm' + nextId++; this.key = key; this.type = WEAPONS[key]; this.shooter = shooter; this.target = target; this.side = shooter.side;
-    this.pos = pos.clone(); this.vel = vel.clone(); this.t = 0; this.alive = true; this.active = this.type.kind === 'ir';
+    this.pos = pos.clone(); this.vel = vel.clone(); this.t = 0; this.alive = true; this.active = this.type.kind === 'ir' || this.type.kind === 'ag';
     this.aim = target ? target.pos.clone() : null; this.aimVel = target ? target.vel.clone() : new Vector3(); this.linkT = 0;
     this.range = Infinity; this.burning = true;
   }
@@ -78,8 +78,8 @@ export class Missile {
       const miss = rel0.addScaledVector(rv, s).length();
       if (miss < type.fuze && (s < dt || miss < 2)) { this.alive = false; world.missileHit(this, miss); return; }
     }
-    if (this.pos.y < world.hf.height(this.pos.x, this.pos.z)) { this.alive = false; world.bus.emit('impact', { pos: this.pos.clone(), missile: this }); return; }
-    if (this.t > type.life || (!this.burning && this.vel.length() < MIN_SPEED)) { this.alive = false; world.bus.emit('missileEnd', { missile: this }); }
+    if (this.pos.y < world.hf.height(this.pos.x, this.pos.z)) { if (type.ground) return world.groundBlast(this); this.alive = false; world.bus.emit('impact', { pos: this.pos.clone(), missile: this }); return; }
+    if (this.t > type.life || (!type.ground && !this.burning && this.vel.length() < MIN_SPEED)) { this.alive = false; world.bus.emit('missileEnd', { missile: this }); }
   }
   lose(world, why) { this.seek = false; if (this.target) { world.bus.emit('missileLost', { missile: this, why }); this.target = null; this.aim = null; } }
   /** Fired without a lock: the seeker takes the enemy nearest its boresight, inside the gimbal and seeker range. */

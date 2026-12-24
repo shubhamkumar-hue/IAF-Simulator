@@ -8,6 +8,11 @@ export const WEAPONS = {
   micaem: { name: 'MICA RF', short: 'MICA-R', kind: 'radar', mass: 112, drag: 0.0008, cda: 6.8e-5, boost: [190, 4.8], sustain: [0, 0], gMax: 45, seekerRange: 12000, gimbal: 60, life: 70, fuze: 9, warhead: 0.8, loft: 8, cmResist: 0.7 },
   r77:    { name: 'ACTIVE BVR', short: 'A-BVR', kind: 'radar', mass: 175, drag: 0, cda: 6.4e-5, boost: [230, 4.6], sustain: [0, 0], gMax: 30, seekerRange: 13000, gimbal: 60, life: 75, fuze: 9, warhead: 0.5, loft: 8, cmResist: 0.35 },
   r73:    { name: 'IR WVR', short: 'IR', kind: 'ir', mass: 105, drag: 0, cda: 7.5e-5, boost: [190, 3.4], sustain: [0, 0], gMax: 38, seekerRange: 10000, gimbal: 50, life: 28, fuze: 8, warhead: 0.5, loft: 0, cmResist: 0.35 },
+  // Air to ground. 'ag' weapons guide on a designated ground target; blast = lethal radius in metres. maxRange is from 9 km above the target at 250 m/s.
+  lgb:    { name: 'LGB PAVEWAY II', short: 'LGB', kind: 'ag', guide: 'laser', mass: 450, drag: 0.0016, cda: 2.2e-5, boost: [0, 0], sustain: [0, 0], gMax: 4, seekerRange: 99e3, gimbal: 75, life: 120, fuze: 6, warhead: 1, loft: 0, cmResist: 1, blast: 45, maxRange: 11000, ground: true },
+  agm:    { name: 'ASM KH-29 CLASS', short: 'ASM', kind: 'ag', guide: 'tv', mass: 690, drag: 0.0019, cda: 3.0e-5, boost: [95, 6], sustain: [0, 0], gMax: 12, seekerRange: 99e3, gimbal: 70, life: 60, fuze: 5, warhead: 1, loft: 0, cmResist: 1, blast: 30, maxRange: 14000, ground: true },
+  // Enemy shoulder-launched IR SAM (Stinger / Anza class): short, fast, dangerous below about 3.5 km above the shooter
+  manpad: { name: 'MANPADS', short: 'SAM', kind: 'ir', mass: 10, drag: 0, cda: 1.5e-4, boost: [330, 2.0], sustain: [0, 0], gMax: 22, seekerRange: 6500, gimbal: 45, life: 17, fuze: 6, warhead: 0.55, loft: 0, cmResist: 0.45 },
 };
 export const GUN = { name: 'GUN 30', rounds: 125, rate: 2500 / 60, muzzle: 1025, damage: 0.2, life: 2.2, spread: 0.0022 };
 export const TANK = { name: '1250 L TANK', mass: 110, fuel: 1000, drag: 0.0028 };
@@ -15,6 +20,7 @@ export const TANK = { name: '1250 L TANK', mass: 110, fuel: 1000, drag: 0.0028 }
 export const LOADOUTS = {
   intercept: { name: 'Intercept', note: 'Four long-range missiles, two short-range, one tank', weapons: { bvr: 4, wvr: 2 }, tanks: 1 },
   light:     { name: 'Point defence', note: 'Two long-range, four short-range, no tanks: lightest', weapons: { bvr: 2, wvr: 4 }, tanks: 0 },
+  strike:    { name: 'Strike', note: 'Two laser-guided bombs, two air-to-ground missiles, two short-range missiles, one tank', weapons: { bvr: 0, wvr: 2, lgb: 2, agm: 2 }, tanks: 1 },
   endurance: { name: 'Long CAP', note: 'Four long-range, two short-range, two tanks: 6 G limit', weapons: { bvr: 4, wvr: 2 }, tanks: 2 },
 };
 export const COUNTERMEASURES = { chaff: 48, flare: 48 };
