@@ -99,9 +99,12 @@ function gearLeg(pos, r, twin, len) {
 
 /** Pilot, seat and coaming seen through the clear canopy. */
 function pilot(g, x, y, z) {
+  const n0 = g.children.length; pilotBody(g, x, y, z); (g.userData.pilotParts ??= []).push(...g.children.slice(n0 + 2));          // seat stays, the pilot can be hidden
+}
+function pilotBody(g, x, y, z) {
   add(g, new THREE.BoxGeometry(0.4, 0.72, 0.16), M.dark, [x, y - 0.12, z + 0.36]).rotation.x = -0.22; add(g, new THREE.BoxGeometry(0.3, 0.2, 0.14), M.dark, [x, y + 0.27, z + 0.44]);
   const olive = P_OLIVE; add(g, new THREE.CapsuleGeometry(0.17, 0.2, 4, 12).rotateZ(Math.PI / 2), olive, [x, y - 0.22, z + 0.08]); add(g, new THREE.SphereGeometry(0.155, 18, 14).scale(0.95, 1.05, 1.08), M.white, [x, y + 0.06, z]);
-  add(g, new THREE.SphereGeometry(0.15, 16, 10, 0, Math.PI, 0.9, 1.0).rotateY(Math.PI), M.glass, [x, y + 0.055, z - 0.035]); for (const s of [-1, 1]) { const arm = add(g, new THREE.CapsuleGeometry(0.055, 0.32, 3, 8), olive, [x + s * 0.23, y - 0.38, z - 0.12]); arm.rotation.x = 1.0; }
+  add(g, new THREE.SphereGeometry(0.15, 16, 10, 0, Math.PI, 0.9, 1.0).rotateY(Math.PI), M.glass, [x, y + 0.055, z - 0.035]); add(g, new THREE.ConeGeometry(0.065, 0.11, 10).rotateX(-Math.PI / 2), M.greyD, [x, y - 0.07, z - 0.14]); for (const s of [-1, 1]) { const arm = add(g, new THREE.CapsuleGeometry(0.055, 0.32, 3, 8), olive, [x + s * 0.23, y - 0.38, z - 0.12]); arm.rotation.x = 1.0; }
 }
 const P_OLIVE = mat(0x4b5140, { roughness: 0.95, metalness: 0 });
 
@@ -410,10 +413,10 @@ export function groundModel(kind) {
 /** Burnt-out remains: everything charred and slumped. */
 export function wreck(g) { g.traverse(x => { if (x.isMesh) x.material = GM.burnt; }); g.scale.y = 0.45; g.rotation.z = 0.08; }
 /** ORP props for the scramble: readiness hut, boarding ladder and two ground crew. Local frame: jet at the origin, nose to -z. */
-export function orpProps(eye) {
+export function orpProps(eye, base = 'Leh') {
   const g = new THREE.Group(), hut = new THREE.Group(); hut.position.set(-52, 0, 26); g.add(hut);
   box(hut, 10, 3.2, 6, GM.conc, 0, 0, 0); box(hut, 11, 0.3, 7, GM.roof, 0, 3.2, 0); box(hut, 0.1, 2.2, 1.2, M.dark, 5.02, 0, 1); box(hut, 0.1, 1, 2.2, M.glass, 5.02, 1.3, -1.6);          // door and window face the jet
-  const sign = decalTexture((c, w, h) => { c.fillStyle = '#e9e4d6'; c.fillRect(0, 0, w, h); c.fillStyle = '#1b2a6b'; c.font = 'bold 40px Saira, Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('ORP  ·  LEH', w / 2, h / 2); }, 256, 64);
+  const sign = decalTexture((c, w, h) => { c.fillStyle = '#e9e4d6'; c.fillRect(0, 0, w, h); c.fillStyle = '#1b2a6b'; c.font = 'bold 40px Saira, Arial'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('ORP  ·  ' + base.toUpperCase(), w / 2, h / 2); }, 256, 64);
   add(hut, new THREE.PlaneGeometry(4, 1).rotateY(Math.PI / 2), new THREE.MeshStandardMaterial({ map: sign }), [5.06, 3.9, 0]);
   const lad = new THREE.Group(); lad.position.set(-1.6, 0, eye[2] + 0.2); lad.rotation.z = -0.32; g.add(lad);
   for (const s of [-0.22, 0.22]) box(lad, 0.06, 3.1, 0.06, GM.hiviz, 0, 0, s); for (let i = 0; i < 8; i++) box(lad, 0.05, 0.05, 0.44, GM.steel, 0, 0.3 + i * 0.36, 0);
@@ -421,6 +424,35 @@ export function orpProps(eye) {
   for (const s of [-1, 1]) box(g, 0.5, 0.25, 0.3, GM.hiviz, s * 2.25, 0, 1.9);
   g.traverse(x => { if (x.isMesh) x.castShadow = true; });
   return g;
+}
+
+/** IAF fighter pilot on foot: flight suit, G-suit, life vest and harness, white helmet with dark visor and oxygen mask. Jointed for running and climbing. */
+const PF = {
+  suit: mat(0x5b6347, { roughness: 0.95, metalness: 0 }), gs: mat(0x707152, { roughness: 0.95, metalness: 0 }), vest: mat(0x8a7f45, { roughness: 0.9, metalness: 0 }), strap: mat(0x22262a, { roughness: 0.8, metalness: 0 }),
+  helmet: mat(0xe9ebe6, { roughness: 0.35, metalness: 0.05 }), visor: new THREE.MeshStandardMaterial({ color: 0x15120a, metalness: 0.9, roughness: 0.08 }), mask: mat(0x5c6166, { roughness: 0.6, metalness: 0.1 }),
+  boot: mat(0x141414, { roughness: 0.7, metalness: 0 }), glove: mat(0x2e2a24, { roughness: 0.8, metalness: 0 }), patch: mat(0x2a5bd7, { roughness: 0.8, metalness: 0 }),
+};
+const limb = (parent, x, y, z, len, r, m, endM) => { const j = new THREE.Group(); j.position.set(x, y, z); parent.add(j); add(j, new THREE.CapsuleGeometry(r, len - 2 * r, 4, 10), m, [0, -len / 2, 0]); const end = new THREE.Group(); end.position.y = -len; j.add(end); return { j, end }; };
+export function pilotFigure() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); const u = g.userData;
+  add(body, new THREE.CapsuleGeometry(0.19, 0.42, 4, 12), PF.suit, [0, 1.26, 0]); add(body, new THREE.BoxGeometry(0.42, 0.34, 0.27), PF.vest, [0, 1.36, 0]);                       // torso, life vest
+  for (const s of [-1, 1]) { add(body, new THREE.BoxGeometry(0.05, 0.5, 0.29), PF.strap, [s * 0.1, 1.3, 0]); } add(body, new THREE.BoxGeometry(0.44, 0.06, 0.3), PF.strap, [0, 1.12, 0]);   // harness
+  add(body, new THREE.PlaneGeometry(0.1, 0.07), PF.patch, [-0.12, 1.47, -0.14]).rotation.y = Math.PI;
+  add(body, new THREE.CapsuleGeometry(0.17, 0.12, 4, 12), PF.gs, [0, 1.0, 0]);                                                                                                         // G-suit at the hips
+  const head = new THREE.Group(); head.position.y = 1.68; body.add(head);
+  add(head, new THREE.SphereGeometry(0.155, 18, 14).scale(0.98, 1.05, 1.12), PF.helmet, [0, 0.03, 0]); add(head, new THREE.SphereGeometry(0.157, 16, 10, Math.PI * 1.12, Math.PI * 0.76, 0.85, 0.75), PF.visor, [0, 0.03, 0]);
+  add(head, new THREE.ConeGeometry(0.075, 0.12, 12).rotateX(-Math.PI / 2), PF.mask, [0, -0.07, -0.15]); const hose = add(head, new THREE.CylinderGeometry(0.02, 0.02, 0.32, 6), PF.strap, [0.05, -0.22, -0.1]); hose.rotation.x = 0.5;
+  add(head, new THREE.BoxGeometry(0.04, 0.05, 0.06), PF.helmet, [0, 0.19, -0.1]);
+  u.arms = [-1, 1].map(s => { const a = limb(body, s * 0.25, 1.5, 0, 0.3, 0.06, PF.suit), f = limb(a.end, 0, 0, 0, 0.28, 0.055, PF.suit); add(f.end, new THREE.SphereGeometry(0.05, 8, 6), PF.glove, [0, 0, 0]); return { s, a: a.j, f: f.j }; });
+  u.legs = [-1, 1].map(s => { const t = limb(body, s * 0.11, 0.98, 0, 0.45, 0.085, PF.gs), c = limb(t.end, 0, 0, 0, 0.44, 0.07, PF.gs); add(c.end, new THREE.BoxGeometry(0.11, 0.1, 0.26), PF.boot, [0, -0.02, -0.06]); return { s, t: t.j, c: c.j }; });
+  u.body = body; g.traverse(x => { if (x.isMesh) x.castShadow = true; }); return g;
+}
+/** Run cycle, ladder climb, or standing. t = time, kind = 'run' | 'climb' | 'stand'. */
+export function animatePilot(p, kind, t) {
+  const u = p.userData, w = kind === 'run' ? t * 9.5 : t * 4;
+  for (const L of u.legs) { const ph = Math.sin(w + (L.s > 0 ? Math.PI : 0)); L.t.rotation.x = kind === 'run' ? ph * 0.85 : kind === 'climb' ? -0.6 + ph * 0.45 : 0; L.c.rotation.x = kind === 'run' ? Math.max(0, -Math.cos(w + (L.s > 0 ? Math.PI : 0))) * 1.3 + 0.15 : kind === 'climb' ? 0.9 : 0; }
+  for (const A of u.arms) { const ph = Math.sin(w + (A.s > 0 ? 0 : Math.PI)); A.a.rotation.x = kind === 'run' ? ph * 0.9 : kind === 'climb' ? -2.6 + ph * 0.35 : 0; A.f.rotation.x = kind === 'run' ? -1.25 : kind === 'climb' ? -0.3 : -0.1; A.a.rotation.z = A.s * 0.08; }
+  u.body.rotation.x = kind === 'run' ? -0.22 : kind === 'climb' ? 0.1 : 0; u.body.position.y = kind === 'run' ? Math.abs(Math.sin(w)) * 0.07 : 0;
 }
 
 export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => b777(), f16: () => f16(), aew: () => netra(true, marks().paf), uav: () => uav(), jf17: () => jf17(), j10: () => j10(), j11: () => flanker(false, lo, true) }[t] ?? (() => rafale(lo)))();

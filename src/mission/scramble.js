@@ -74,7 +74,24 @@ export class ScrambleMission {
     this.wing.pos.set(start.x - h.x * 90 - right.x * 140, start.y + 20, start.z - h.z * 90 - right.z * 140); this.wing.vel.set(h.x * 235, 0, h.z * 235);
     this.wing.brain.lead = v; this.wing.brain.slot = { x: -140, y: 20, z: 90 };                                                          // Vajra Two holds the left wing
   }
-  say(from, text, o) { this.w.radio.send(from, text, o); }
+  say(from, text, o) {
+    const b = this.w.hf.base;
+    if (b.name !== 'Leh') { const T = `${b.name} Tower`, sp = r => r.split('').map(c => ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'][+c]).join(' '), fix = t => t.replace(/Leh Tower/g, T).replace(/runway 25/g, `runway ${b.takeoff}`).replace(/runway 07/g, `runway ${b.landing}`).replace(/RTB Leh/g, `RTB ${b.name}`).replace(/scramble from Leh/gi, `scramble from ${b.name}`);
+      if (from === 'Leh Tower') from = T; text = fix(text); if (o?.say) o = { ...o, say: fix(o.say).replace(/runway two five/g, `runway ${sp(b.takeoff)}`).replace(/runway zero seven/g, `runway ${sp(b.landing)}`) }; }
+    this.w.radio.send(from, text, o);
+  }
+  /** Fast travel: the flight jumps ahead in clean cruise, `dist` short of `to`, heading for it. */
+  jumpTo(to, dist, alt = 9000) {
+    const w = this.w, f = w.fm, h = dirFrom(bearing(f.pos, to)), p = new Vector3(to.x - h.x * dist, 0, to.z - h.z * dist); p.y = Math.max(alt, w.hf.height(p.x, p.z) + 2500);
+    w.missiles = w.missiles.filter(m => m.shooter !== w.playerEnt); w.placeAir(p, bearing(p, to), 265); f.gearDown = false; f.gear = 0; f.flap = 0; f.flapsDown = false; f.controls.throttle = 0.85;
+    const hh = dirFrom(bearing(p, to)); if (this.wing?.alive && this.wing.brain?.lead === w.playerEnt) { this.wing.pos.set(p.x - hh.x * 500 - hh.z * 350, p.y + 60, p.z - hh.z * 500 + hh.x * 350); this.wing.vel.set(hh.x * 265, 0, hh.z * 265); }
+    w.bus.emit('banner', { title: 'Skipped ahead', sub: `${Math.round(dist / 1000)} km from the target area` }); return p;
+  }
+  get canSkip() { const w = this.w; if (w.fm.wow || w.start && !w.start.done) return false; return (this.phase === 'climb' || this.phase === 'vector') && (!this.nearest() || this.nearest().pos.distanceTo(w.fm.pos) > 35000); }
+  skipTransit() {
+    if (!this.canSkip) return false; if (this.nBandits && !this.wave) this.spawnBandits();
+    const n = this.nearest(); this.jumpTo(n ? n.pos : new Vector3(this.w.sector.cap.x, 0, this.w.sector.cap.z), n ? 30000 : 3000); if (this.phase === 'climb') this.set('vector'); return true;
+  }
   set(p) { this.phase = p; this.t0 = this.w.time; this.w.bus.emit('phase', { phase: p }); }
   get age() { return this.w.time - this.t0; }
   get objective() {

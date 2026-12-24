@@ -1,3 +1,4 @@
+import { xz } from '../src/data/places.js';
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import { Heightfield } from '../src/terrain/heightfield.js';
@@ -19,4 +20,4 @@ function png(path) {
 const io = { json: async u => JSON.parse(readFileSync(join(root, u))), png: async u => png(join(root, u)) };
 let cache;
 export const sector = SECTORS.ladakh;
-export const loadTerrain = async () => (cache ??= await Heightfield.load(sector.terrain, io, sector.base));
+export const loadTerrain = async () => { if (!cache) { const hf = await Heightfield.load(sector.terrain, io, sector.base); for (const fb of sector.forward ?? []) hf.addBase({ ...fb, ...xz(fb.lat, fb.lon) }); cache = hf; } return cache; };

@@ -201,6 +201,8 @@ export class OpsMission extends ScrambleMission {
     if (this.ops) { const s = STAGES[this.stage]; return `Mission ${this.stage + 1}/${STAGES.length}, ${s.title}: ${s.quiet && !n ? 'fly the PTL cue west and keep your eyes open' : s.goal}${left}${n ? ` · ${n} hostile${n > 1 ? 's' : ''}` : ''}${s.key === 'drones' ? ` · strikes ${this.strikes}/2` : ''}`; }
     return `Wave ${this.n}: ${n} hostile${n === 1 ? '' : 's'} left · ${w.stats.kills} kills · waves cleared ${this.cleared}`;
   }
+  get canSkip() { return this.phase === 'climb' && !this.w.fm.wow; }
+  skipTransit() { if (!this.canSkip) return false; this.next(); return true; }
   requestLanding() { this.say(ME, 'Leh Tower, Vajra One, request landing.', { pri: 2, key: 'reql', gap: 6 }); this.say('Leh Tower', 'Vajra One, negative, the sector is hot. Stay on task.', { delay: 1, key: 'reqn', gap: 6 }); }
   finish(ok, reason) {
     if (this.result) return; const w = this.w, st = w.stats, items = [];

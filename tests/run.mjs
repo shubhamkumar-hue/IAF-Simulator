@@ -116,8 +116,11 @@ const hist = (mission, o = {}) => { const w = new World(hf, sector, { seed: 3, a
 test('history', 'ORP scramble: cold jet, run, checklist, engine start, then take-off on the autopilot', () => {
   const w = hist('batalik'), m = w.mission, s = w.start; let rel = null, air = null; w.bus.on('released', () => (rel = w.time)); w.bus.on('airborne', () => (air = w.time));
   run(w, 5); assert.equal(w.fm.engineOn, false); assert.ok(w.fm.vel.length() < 0.5, 'brakes hold the cold jet'); assert.equal(s.phase, 'run');
-  s.next(); assert.equal(s.phase, 'cockpit'); for (let i = 0; i < 6; i++) { s.next(); run(w, 12, () => !s.busy); } assert.ok(s.done && w.fm.engineOn && w.fm.rpm > 0.25, 'engine running'); assert.ok(rel);
-  const ap = new Autoflight(w); ap.engage(); for (let i = 0; i < 90 * 60 && !air; i++) { ap.update(1 / 60); w.step(1 / 60); } assert.ok(air, 'airborne'); return `brakes off ${Math.round(rel)} s, airborne ${Math.round(air)} s after the alarm`;
+  run(w, 30); assert.equal(s.phase, 'cockpit'); assert.equal(w.fm.engineOn, false, 'the engine waits for the pilot');
+  s.next(); assert.equal(s.phase, 'starting'); run(w, 15, () => s.phase === 'ready'); assert.ok(s.phase === 'ready' && w.fm.engineOn && w.fm.rpm > 0.25, 'engine at idle');
+  w.fm.controls.throttle = 0.55; run(w, 4); assert.ok(w.fm.vel.length() < 0.5, 'the parking brake holds until the pilot lets go'); assert.ok(s.release()); assert.ok(rel);
+  const w2 = hist('batalik'); run(w2, 2); w2.start.skip(); assert.equal(w2.start.phase, 'ready'); run(w2, 3); assert.ok(w2.fm.vel.length() < 0.5, 'Tab skips to idle, brakes still on');
+  const ap = new Autoflight(w); ap.engage(); for (let i = 0; i < 90 * 60 && !air; i++) { ap.update(1 / 60); w.step(1 / 60); } assert.ok(air, 'airborne'); return `brakes off ${Math.round(rel)} s, airborne ${Math.round(air)} s`;
 });
 test('history', 'LGB released in range destroys the target; MANPADS and AAA shoot at a low jet', () => {
   const w = hist('batalik', { start: 'air' }), m = w.mission, t = w.ground.find(g => g.kind === 'camp'); w.gsel = t.id; w.weapon = 'lgb';
@@ -126,6 +129,21 @@ test('history', 'LGB released in range destroys the target; MANPADS and AAA shoo
   run(w, 40, () => !t.alive); assert.equal(t.alive, false, 'camp destroyed');
   const s = w.ground.find(g => g.kind === 'sam'), a = w.ground.find(g => g.kind === 'aaa');
   w.placeAir(new Vector3(s.pos.x + 3500, s.pos.y + 1500, s.pos.z), 270, 200); run(w, 8); w.placeAir(new Vector3(a.pos.x + 2500, a.pos.y + 1200, a.pos.z), 270, 200); run(w, 8); assert.ok(sam >= 1, 'MANPADS launched'); assert.ok(aaa >= 1, 'AAA opened fire'); return `${sam} SAM launch, AAA firing`;
+});
+test('history', 'skip transit: from the climb straight to the edge of the target area', () => {
+  const w = hist('batalik'), m = w.mission, ap = new Autoflight(w); w.start.skip(); w.start.release(); ap.engage(); for (let i = 0; i < 90 * 60 && m.phase !== 'climb'; i++) { ap.update(1 / 60); w.step(1 / 60); }
+  assert.ok(m.canSkip); assert.ok(m.skipTransit()); const R = Math.hypot(w.fm.pos.x - m.centre.x, w.fm.pos.z - m.centre.z); assert.ok(R < 40000, `${R}`); hold(w, 2); assert.equal(m.phase, 'attack'); assert.equal(w.fm.gearDown, false);
+  const o = ops('ops'); hold(o, 1); assert.ok(o.mission.stage === 0); return `${Math.round(R / 1000)} km from Batalik`;
+});
+test('history', 'forward airfields: scramble from Thoise and Nyoma, runways graded into the valley floor', () => {
+  const out = [];
+  for (const key of ['thoise', 'nyoma']) {
+    const b = hf.bases.find(x => x.key === key); hf.setBase(b); const w = new World(hf, sector, { seed: 3, airframe: 'tejas', loadout: 'strike' }); w.mission = new HistoryMission(w, 'history', { mission: 'galwan', start: 'base' });
+    const s = w.start, ap = new Autoflight(w); let air = false; w.bus.on('airborne', () => (air = true)); s.skip(); s.release(); ap.engage();
+    assert.ok(w.fm.pos.distanceTo(new Vector3(b.x, w.fm.pos.y, b.z)) < b.length, 'on its own runway'); for (let i = 0; i < 80 * 60 && !air && !w.fm.crashed; i++) { ap.update(1 / 60); w.step(1 / 60); }
+    assert.ok(air && !w.fm.crashed, `${key} take-off`); out.push(`${b.name} ${b.landing}/${b.takeoff} at ${Math.round(b.elevLow)} m`);
+  }
+  hf.setBase(hf.bases[0]); return out.join(', ');
 });
 test('history', 'crossing the LOC fails the mission; destroying every target succeeds', () => {
   const w = hist('batalik', { start: 'air' }), m = w.mission; w.placeAir(new Vector3(-100000, 9500, -80000), 320, 250); hold(w, 30, () => m.result); assert.equal(m.result?.ok, false); assert.match(m.result.reason, /LOC/);

@@ -70,6 +70,13 @@ export class HistoryMission extends ScrambleMission {
     if (this.key === 'escort') this.setupStrikers();
     if (this.key === 'galwan') this.setupShadow();
   }
+  get canSkip() { const w = this.w; return !w.fm.wow && (!w.start || w.start.done) && (this.phase === 'climb' || this.phase === 'transit'); }
+  /** Fast travel to just outside the target area; the Hammer flight is brought along in the escort mission. */
+  skipTransit() {
+    if (!this.canSkip) return false; const R = this.key === 'galwan' ? 58000 : 30000, p = this.jumpTo(this.centre, R, 9500);
+    this.strikers.forEach((j, i) => { j.pos.set(p.x + 1200 + i * 300, p.y + 100, p.z + 1500 + i * 300); j.vel.copy(this.w.fm.vel); });
+    this.set('transit'); return true;
+  }
   get objectives() { return this.w.ground.filter(g => g.objective); }
   get left() { return this.objectives.filter(g => g.alive); }
 
@@ -99,11 +106,11 @@ export class HistoryMission extends ScrambleMission {
   // --- flow
   get objective() {
     const w = this.w, f = w.fm, n = this.left.length, st = w.start;
-    if (st && !st.done) return st.phase === 'cockpit' ? `SCRAMBLE: ${st.step?.label ?? ''} (Enter)` : 'SCRAMBLE! Run to the jet (Enter to skip)';
+    if (st && !st.done) return st.cold ? 'SCRAMBLE! Run to the jet (Enter to skip)' : st.phase === 'cockpit' ? 'Start the engine: Enter' : st.phase === 'starting' ? `Engine start: ${st.step?.label ?? ''}` : 'Engine at idle. Throttle up (W), then release the brakes (B).';
     switch (this.phase) {
-      case 'start': return 'Release brakes, full afterburner, rotate at 135 kt. Runway 25.';
-      case 'climb': return f.gearDown ? 'Positive rate: gear up.' : 'Climb out of the Indus valley. Follow the cue.';
-      case 'transit': return `Transit to ${this.H.side === 'lac' ? 'the Galwan sector' : 'the Batalik sector'}: ${Math.round(this.steer.dist / 1000)} km. Autopilot (U) and time ×4 (.) shorten the trip.`;
+      case 'start': return `Throttle up (W), brakes off (B), rotate at 135 kt. Runway ${w.hf.base.takeoff}.`;
+      case 'climb': return f.gearDown ? 'Positive rate: gear up (G).' : 'Climb out and follow the cue. Tab or ⏩ skips the transit.';
+      case 'transit': return `Transit to ${this.H.side === 'lac' ? 'the Galwan sector' : 'the Batalik sector'}: ${Math.round(this.steer.dist / 1000)} km. Tab or ⏩ skips the trip.`;
       case 'attack': return this.key === 'galwan' ? 'Intercept the J-11s before they reach the LAC. Do not fire, do not cross the LAC.' : this.key === 'escort' ? 'Protect the Hammer flight. Hold fire unless the F-16s cross the LOC.' : `Destroy the targets: ${n} left. T selects a target, X picks LGB or missile. Stay above the MANPADS.`;
       case 'egress': return 'Mission accomplished. Turn for home.';
       default: return '';
@@ -117,13 +124,13 @@ export class HistoryMission extends ScrambleMission {
     b.on('launch', ({ missile: m }) => { if (m.key === 'manpad' && m.target === w.playerEnt) this.say(W2, 'Vajra One, SAM launch from the ridge! Flares, flares!', { pri: 5, key: 'manpad', gap: 6 }); });
     b.on('playerShot', ({ missile: m }) => { if (m.type.kind !== 'ag' && w.roe !== 'free') this.fired++; if (m.type.kind === 'ag') this.say(ME, m.key === 'lgb' ? 'Vajra One, bombs away, lasing.' : 'Vajra One, rifle.', { pri: 2, key: 'agshot', gap: 3 }); });
     b.on('released', ({ time }) => { this.scrambleT = time; this.say(TW, `Vajra One, Leh Tower, scramble, runway 25, cleared for take-off. ${this.H.date}.`, { pri: 3 }); });
-    b.on('airborne', () => { if (this.airborneT == null && w.start) { this.set('climb'); this.airborneT = w.time - w.start.t0; this.say(TW, 'Vajra One, airborne. Contact Netra.', { delay: 2 }); this.banner('Airborne', `Transit to the target. Press U for autopilot and . for time ×4`); } });
+    b.on('airborne', () => { if (this.airborneT == null && w.start) { this.set('climb'); this.airborneT = w.time - w.start.t0; this.say(TW, 'Vajra One, airborne. Contact Netra.', { delay: 2 }); this.banner('Airborne', 'Long way to the target? Press Tab or ⏩ to skip the transit'); } });
   }
   banner(title, sub, kind = '') { this.w.bus.emit('banner', { title, sub, kind }); }
   updateSteer() {
     const w = this.w, f = w.fm, s = this.steer, g = w.gtarget;
     if (this.phase === 'start') { const p = w.hf.runwayPoint(-9000); s.pos.set(p.x, 4900, p.z); s.label = 'DEP'; }
-    else if (this.phase === 'egress') { s.pos.set(0, 7000, 0); s.label = 'HOME'; }
+    else if (this.phase === 'egress') { const b = w.hf.base; s.pos.set(b.x, 7000, b.z); s.label = 'HOME'; }
     else if (this.key === 'galwan' && this.phase === 'attack') { const j = this.shadow.find(x => x.alive && !x.turned) ?? this.shadow[0]; s.pos.copy(j.pos); const n = nearestOn(BORDERS.lac, j.pos), past = beyond(BORDERS.lac, j.pos) + 6000; if (past > 0) { s.pos.x -= n.nx * past; s.pos.z -= n.nz * past; } s.label = 'BOGEY'; }
     else if (this.key === 'escort' && this.phase === 'attack') { const j = this.strikers.find(x => x.alive); if (j) { s.pos.copy(j.pos); s.label = 'HAMMER'; } }
     else if (g && this.phase === 'attack') { s.pos.copy(g.pos); s.pos.y = Math.max(f.pos.y, g.pos.y + 4500); s.label = 'TGT'; }

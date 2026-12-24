@@ -10,11 +10,11 @@ import { World } from './world.js';
 import { OpsMission } from './mission/ops.js';
 import { HistoryMission, HISTORY } from './mission/history.js';
 import { START_STEPS, RUN_T, CLIMB_T } from './mission/groundstart.js';
-import { PLACES, regionAt } from './data/places.js';
+import { PLACES, regionAt, xz } from './data/places.js';
 import { ScrambleMission, DIFFICULTY } from './mission/scramble.js';
 import { Autoflight } from './flight/autoflight.js';
 import { atmo, setTime, setFlir, makeSky, makeNoise, makeClouds, cloudDensity, TIMES } from './render/atmosphere.js';
-import { buildModel, missileMesh, animate, HOT, groundModel, wreck, orpProps } from './render/models.js';
+import { buildModel, missileMesh, animate, HOT, groundModel, wreck, orpProps, pilotFigure, animatePilot } from './render/models.js';
 import { Effects } from './render/effects.js';
 import { CameraRig, VIEWS } from './render/cameras.js';
 import { Cockpit } from './render/cockpit.js';
@@ -30,7 +30,8 @@ const $ = id => document.getElementById(id), sector = SECTORS.ladakh, esc = s =>
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('hs.' + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem('hs.' + k, JSON.stringify(v)); } catch {} } };
 const MODES = { history: ['Missions from history', 'Real IAF operations over Ladakh: Kargil 1999 (Operation Safed Sagar) strikes in the Batalik sector, and the 2020 LAC patrols. Scramble from Leh, fly to the target, bomb it, mind the MANPADS and never cross the line.'], ops: ['Operation Snow Leopard', 'Six fast missions back to back, starting in the air near the fight: intercept, drone swarm, kill their AWACS, save Netra, an ambush, then the PLAAF aces. Random surprises.'], survival: ['Endless air defence', 'Non-stop waves from any direction, bigger and sharper each time, with drones, ambushes and ace squadrons. How long can you last?'], scramble: ['Scramble', 'Take off, intercept, land. 15 to 20 minutes.'], air: ['On patrol', 'Start on station with two bogeys inbound.'], landing: ['Landing practice', 'Start on the offset final for runway 07.'], free: ['Free flight', 'No opposition. Explore the valleys.'], alert: ['LOC alert', 'Sirens at Leh. Scramble against waves of PAF JF-17s and F-16s crossing the LOC, then land.'], escort: ['VVIP escort', 'Fly beside Air India One, the VVIP Boeing 777, westbound along the LOC. PAF fighters will try to ambush it.'], dogfight: ['Dogfight', 'Start close to the bandits with weapons free.'] };
 const STARTS = { base: { name: 'Scramble from Leh', note: 'Siren, run to the jet, start-up checklist, take-off' }, air: { name: 'Start in the air', note: 'Skip the take-off and start near the action' } };
-const cfg = { mode: 'history', mission: 'batalik', start: 'base', airframe: 'tejas', loadout: 'intercept', difficulty: 'trainee', time: 'morning', vol: 0.7, voice: true, quality: matchMedia('(pointer:coarse)').matches ? 'low' : 'high', invert: false, weapons: 'unlimited', ...store.get('cfg', {}) };
+const BASES = { leh: { name: 'Leh', note: 'Main base, Indus valley' }, ...Object.fromEntries((sector.forward ?? []).map(b => [b.key, { name: b.name, note: b.note }])) };
+const cfg = { mode: 'history', mission: 'batalik', start: 'base', base: 'leh', airframe: 'tejas', loadout: 'intercept', difficulty: 'trainee', time: 'morning', vol: 0.7, voice: true, quality: matchMedia('(pointer:coarse)').matches ? 'low' : 'high', invert: false, weapons: 'unlimited', ...store.get('cfg', {}) };
 
 // --- Asset loading: the heightmaps are PNGs whose pixels are elevation, so colour management must stay off
 const prog = {};
@@ -49,10 +50,12 @@ class App {
     this.hf = hf; const R = (this.r = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' })); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.0; R.autoClear = false; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
     this.scene = new THREE.Scene(); this.noise = makeNoise(); this.sky = makeSky(); this.scene.add(this.sky); this.tv = new TerrainView(hf, this.noise); this.scene.add(this.tv.group);
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); const sc = this.sun.shadow.camera; sc.left = sc.bottom = -26; sc.right = sc.top = 26; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03; this.scene.add(this.sun, this.sun.target); this.hemi = new THREE.HemisphereLight(0x9ec4e0, 0x8a6a48, 1.2); this.scene.add(this.hemi);
-    const rand = rng(11); this.base = buildAirbase(hf, rand, () => { const m = buildModel('tejas', LOADOUTS.light); animate(m, { ab: 0, gear: 1, stores: { astra: 0, asraam: 2 }, tanks: 0 }, 0); return m; }); this.scene.add(this.base.group);
+    const rand = rng(11), parked = () => { const m = buildModel('tejas', LOADOUTS.light); animate(m, { ab: 0, gear: 1, stores: { astra: 0, asraam: 2 }, tanks: 0 }, 0); return m; };
+    this.airfields = hf.bases.map((b, i) => { hf.setBase(b); const a = buildAirbase(hf, rand, parked, { town: i === 0 }); this.scene.add(a.group); return a; }); hf.setBase(hf.bases[0]); this.base = { update: p => this.airfields.forEach(a => a.update(p)) };
     this.clouds = makeClouds(rand, hf); this.clouds.material.uniforms.tN.value = this.noise; this.scene.add(this.clouds); this.fx = new Effects(this.scene, this.noise); this._mz = new THREE.Vector3();
     this.rig = new CameraRig(hf); this.mfd = new MfdPages(); this.cockpit = new Cockpit(this.mfd); this.hud = new Hud($('hud')); this.map = new TacMap($('map'), hf); this.audio = new Audio(); this.input = new Input($('look'), (a, v) => this.action(a, v)); this.models = new Map(); this.state = 'menu'; this.speed = 1; this.paused = false;
     this.labels = this.makeLabels(); this.scene.add(this.labels);
+    $('skip').onclick = e => { this.action('skip'); e.target.blur(); };
     this.pip = false; this.pipCam = new THREE.PerspectiveCamera(55, 1.6, 1, 230000); this.mistV = 0; this.voice = new VoiceCommands((a, said) => this.heard(a, said), (st, e) => this.talkState(st, e));
     for (const k of ['radar', 'defence']) $('mfds').append(this.mfd.canvas[k]); this.applySettings(); this.setLight(cfg.time); this.buildViews(); this.attract(); addEventListener('resize', () => this.resize()); this.resize(); this.last = performance.now(); this.r.setAnimationLoop(t => this.frame(t));
   }
@@ -64,7 +67,7 @@ class App {
   resize() { const w = innerWidth, h = innerHeight; this.w = w; this.h = h; this.r.setSize(w, h, false); const d = Math.min(devicePixelRatio, 2); this.hud?.size(w, h, d); this.map?.size(w, h, d); }
 
   // --- Sessions
-  newWorld(o) { this.clearModels(); this.fx.reset(); const H = o.mode === 'history' ? HISTORY[o.mission] ?? HISTORY.batalik : null; const w = new World(this.hf, sector, { airframe: o.airframe, loadout: H ? H.loadout : o.loadout, seed: o.seed ?? (Math.random() * 1e9) | 0, unlimited: o.weapons !== 'real' }); w.mission = new (o.mode === 'history' ? HistoryMission : o.mode === 'ops' || o.mode === 'survival' ? OpsMission : ScrambleMission)(w, o.mode, { difficulty: o.difficulty, start: o.start ?? 'air', mission: o.mission }); if (w.mission.axis.border) Object.assign(this.map, { x: -45000, z: -45000, k: 1 / 230 }); else Object.assign(this.map, { x: 30000, z: 0, k: 1 / 130 }); this.world = w; this.ap = new Autoflight(w); return w; }
+  newWorld(o) { this.clearModels(); this.fx.reset(); this.hf.setBase(this.hf.bases.find(b => b.key === o.base) ?? this.hf.bases[0]); const H = o.mode === 'history' ? HISTORY[o.mission] ?? HISTORY.batalik : null; const w = new World(this.hf, sector, { airframe: o.airframe, loadout: H ? H.loadout : o.loadout, seed: o.seed ?? (Math.random() * 1e9) | 0, unlimited: o.weapons !== 'real' }); w.mission = new (o.mode === 'history' ? HistoryMission : o.mode === 'ops' || o.mode === 'survival' ? OpsMission : ScrambleMission)(w, o.mode, { difficulty: o.difficulty, start: o.start ?? 'air', mission: o.mission }); if (w.mission.axis.border) Object.assign(this.map, { x: -45000, z: -45000, k: 1 / 230 }); else Object.assign(this.map, { x: 30000, z: 0, k: 1 / 130 }); this.world = w; this.ap = new Autoflight(w); return w; }
   /** Menu backdrop: the selected jet cruising over the range on autopilot. */
   attract() { this.state = 'menu'; const w = this.newWorld({ airframe: cfg.airframe, loadout: cfg.loadout, mode: 'free', difficulty: 'trainee', seed: 5 }); const f = w.fm; f.pos.set(-9000, 6900, 9000); const h = dirFrom(62); f.vel.set(h.x * 230, 0, h.z * 230); f.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -62 * DEG); f.gearDown = false; f.gear = f.flap = 0; f.flapsDown = false; f.controls.throttle = 0.6; f.rpm = 0.85; w.airborneAt = 0; w.mission.phase = 'demo'; w.mission.update = () => { const p = f.pos; w.mission.steer.pos.set(p.x + h.x * 9000, 7000, p.z + h.z * 9000); w.mission.steer.dist = 9000; if (Math.hypot(p.x, p.z) > 80000) { p.x = -9000; p.z = 9000; } }; w.mission.update(); this.ap.engage(); this.hero = true; this.input.enabled = false; this.tv.budget = 60; }
   start(o = cfg) {
@@ -88,7 +91,9 @@ class App {
     if (a === 'view') { const i = VIEWS.findIndex(x => x.key === this.rig.mode); let n = VIEWS[(i + 1) % 8].key; if (this.state === 'replay') while (!REPLAY_VIEWS.includes(n)) n = VIEWS[(VIEWS.findIndex(x => x.key === n) + 1) % 8].key; return this.setView(n); } if (/^view\d/.test(a)) return this.setView(VIEWS[+a[4] - 1].key);
     if (a === 'pause') return this.state === 'fly' ? this.pause() : $('rplay').click(); if (a === 'faster' || a === 'slower') { this.speed = clamp(a === 'faster' ? this.speed * 2 : this.speed / 2, this.state === 'replay' ? 0.25 : 1, 8); $('rspeed').textContent = '×' + this.speed; if (this.speed > 1) this.audio.silence(); this.toast('Time ×' + this.speed); return; }
     if (!fly) return; const f = w.fm;
-    if (w.start && !w.start.done && (a === 'ack' || a === 'fire')) { w.start.next(); return; }
+    if (w.start && !w.start.done && a === 'ack') { w.start.next(); return; }
+    if (w.start && !w.start.done && a === 'skip') { w.start.skip(); return; }
+    if (a === 'skip') { if (!m.skipTransit?.()) this.toast('Nothing to skip right now: take off first, or you are already near the target'); return; }
     if (a === 'target' && WEAPONS[w.weapon]?.ground) { if (!w.cycleGround()) this.toast('No ground targets in range'); this.rig.pod.manual = false; return; }
     if (a === 'pip') { this.pip = !this.pip; this.toast(this.pip ? 'Outside view window on (O)' : 'Outside view window off'); return; }
     if (a === 'talk') { this.voice.listen(); return; }
@@ -101,13 +106,19 @@ class App {
   banner(b) { const e = $('banner'); e.innerHTML = `<b>${esc(b.title)}</b><span>${esc(b.sub ?? '')}</span>`; e.className = 'show ' + (b.kind ?? ''); clearTimeout(this.bannerT); this.bannerT = setTimeout(() => (e.className = ''), 4200); }
   /** The pilot's run from the ORP hut to the jet and up the ladder, first person. Positions are in the jet's frame. */
   scene3(st, P, air, dt) {
-    if (this.rig.mode !== 'scene') this.rig.set('scene'); const q = P.quat, toW = (x, z) => new THREE.Vector3(x, 0, z).applyQuaternion(q).add(P.pos), e = air.eye;
-    const door = [-45.6, 27], foot = [-2.7, e[2] + 0.9]; let pos, look;
-    if (st.phase === 'alarm') { pos = toW(...door); pos.y = this.hf.height(pos.x, pos.z) + 1.7; look = toW(0, e[2]); look.y = P.pos.y + 1; }
-    else if (st.phase === 'run') { const k = st.k, s = k * k * (3 - 2 * k); pos = toW(door[0] + (foot[0] - door[0]) * s, door[1] + (foot[1] - door[1]) * s); pos.y = this.hf.height(pos.x, pos.z) + 1.65 + Math.abs(Math.sin(st.t * 9.5)) * 0.09; look = toW(0, e[2] + 0.6); look.y = P.pos.y + e[1] * (0.4 + s * 0.6);
+    if (this.rig.mode !== 'scene') this.rig.set('scene'); const q = P.quat, e = air.eye, toW = (x, z, y = null) => { const v = new THREE.Vector3(x, 0, z).applyQuaternion(q).add(P.pos); v.y = y ?? this.hf.height(v.x, v.z); return v; };
+    const door = [-45, 27], foot = [-2.6, e[2] + 1.1], pf = this.mesh('pilotFig', () => pilotFigure()), T = performance.now() / 1000; let pos, kind = 'stand', face;
+    if (st.phase === 'alarm') { pos = toW(...door); face = toW(...foot); }
+    else if (st.phase === 'run') { const k = st.k, sm = k * k * (3 - 2 * k); pos = toW(door[0] + (foot[0] - door[0]) * sm, door[1] + (foot[1] - door[1]) * sm); face = toW(...foot); kind = 'run';
       if ((this.stepT = (this.stepT ?? 0) - dt) <= 0) { this.stepT = 0.33; this.audio.thump?.(115, 55, 0.07, 0.32); if ((this.br = !this.br)) this.audio.breathe?.('in', 0.035); else this.audio.breathe?.('out', 0.03); } }
-    else { const k = st.k, a = toW(foot[0], foot[1]), b = q2.set(0, e[1], e[2]).applyQuaternion(q).add(P.pos); a.y = this.hf.height(a.x, a.z) + 1.7; pos = a.clone().lerp(b, k * k); look = q3.set(0, e[1] - 0.2, e[2] - 30).applyQuaternion(q).add(P.pos).clone(); if (k < 0.5) look.lerp(b, 1 - k * 2); }
-    this.rig.scenePos = pos.clone(); this.rig.sceneLook = look.clone();
+    else { const k = st.k, g0 = toW(foot[0], foot[1]), top = new THREE.Vector3(-1.1, e[1] - 0.95, e[2] + 0.3).applyQuaternion(q).add(P.pos), seat = new THREE.Vector3(0, e[1] - 0.9, e[2] + 0.35).applyQuaternion(q).add(P.pos);
+      pos = k < 0.75 ? g0.clone().lerp(top, k / 0.75) : top.clone().lerp(seat, (k - 0.75) / 0.25); face = pos.clone().add(new THREE.Vector3(1, 0, 0).applyQuaternion(q)); kind = k < 0.75 ? 'climb' : 'stand'; }
+    pf.position.copy(pos); pf.rotation.set(0, Math.atan2(-(face.x - pos.x), -(face.z - pos.z)), 0); animatePilot(pf, kind, T);
+    // camera: behind the running pilot and a little to the side, then beside the ladder
+    const fw = new THREE.Vector3(face.x - pos.x, 0, face.z - pos.z).normalize(), side = new THREE.Vector3(-fw.z, 0, fw.x);
+    const cam = st.phase === 'climb' ? toW(-7.5, e[2] + 4, P.pos.y + 0.5) : pos.clone().addScaledVector(fw, -4.6).addScaledVector(side, -1.4); if (st.phase !== 'climb') cam.y = Math.max(pos.y + 2.1, this.hf.height(cam.x, cam.z) + 1.2);
+    const look = st.phase === 'climb' ? pos.clone().setY(pos.y + 1.2) : pos.clone().addScaledVector(fw, 9).setY(pos.y + 1.4);
+    this.rig.scenePos = cam; this.rig.sceneLook = look;
   }
   /** Floating names over the real valleys, passes, towns and ridges; they fade with distance and hide behind the mountains. */
   makeLabels() {
@@ -120,14 +131,17 @@ class App {
     }
     return g;
   }
-  /** Start-up checklist panel while the jet is cold. */
+  /** A one-line status strip while on the ORP: what is happening, what the pilot does next, and the key for it. */
   startUI(w) {
-    const st = w.start, el = $('startup'); if (!st || st.done) { if (!el.hidden) el.hidden = true; return; }
-    const tm = Math.max(0, w.time - st.t0), sig = `${st.phase}|${st.i}|${Math.round(st.k * 20)}|${Math.floor(tm)}`; if (sig === this.stSig) return; this.stSig = sig; el.hidden = false;
-    const clock = `${Math.floor(tm / 60)}:${String(Math.floor(tm % 60)).padStart(2, '0')}`;
-    el.innerHTML = st.phase !== 'cockpit' ? `<h3>SCRAMBLE · ORP LEH <span>${clock}</span></h3><p class="run">${st.phase === 'alarm' ? 'Klaxon! Out of the readiness hut…' : st.phase === 'run' ? 'Running to the jet…' : 'Up the ladder…'}</p><button data-a="skip">Skip (Enter)</button>`
-      : `<h3>START-UP CHECKLIST <span>${clock}</span></h3><ol>${START_STEPS.map((x, i) => `<li class="${i < st.i ? 'done' : i === st.i ? 'cur' : ''}">${x.label}${i === st.i && st.busy ? `<i style="--v:${Math.round(st.k * 100)}%"></i>` : ''}</li>`).join('')}</ol><button data-a="next" ${st.busy ? 'disabled' : ''}>${st.busy ? 'Working…' : st.step?.key === 'go' ? 'Brakes off, go! (Enter)' : 'Do it (Enter)'}</button>`;
-    el.onclick = e => { if (e.target.dataset.a) { w.start.next(); e.target.blur(); } };
+    const st = w.start, el = $('startup'), sk = $('skip'), can = !!w.mission?.canSkip; if (sk.hidden === can) sk.hidden = !can;
+    if (!st || st.done) { if (!el.hidden) el.hidden = true; return; }
+    const tm = Math.max(0, w.time - st.t0), ph = st.phase, thr = Math.round(w.fm.controls.throttle * 100);
+    const [what, btn, act] = ph === 'alarm' ? ['SCRAMBLE! Klaxon at the ORP', 'Skip run · Enter', 'next'] : ph === 'run' ? ['Pilot running to the jet', 'Skip run · Enter', 'next'] : ph === 'climb' ? ['Up the ladder, strapping in', 'Skip · Enter', 'next']
+      : ph === 'cockpit' ? ['In the seat. Start the engine', 'Start engine · Enter', 'next'] : ph === 'starting' ? [st.step?.label ?? 'Engine start', 'Hurry · Enter', 'next']
+      : [`Engine at idle. Throttle ${thr}%: W to advance, then B to release the brakes`, 'Release brakes · B', 'release'];
+    const sig = `${what}|${Math.round(st.k * 40)}|${Math.floor(tm)}`; if (sig === this.stSig) return; this.stSig = sig; el.hidden = false; el.classList.toggle('go', ph === 'ready');
+    el.innerHTML = `<b>${what}</b><i style="--v:${Math.round((ph === 'starting' || ph === 'ready' ? st.k : 0) * 100)}%"></i><span>${Math.floor(tm / 60)}:${String(Math.floor(tm % 60)).padStart(2, '0')}</span><button data-a="${act}">${btn}</button>`;
+    el.onclick = e => { const a = e.target.dataset.a; if (!a) return; if (a === 'release') { if (w.start.release()) this.toast('Brakes off. Rolling!'); } else w.start.next(); e.target.blur(); };
   }
   toast(s) { this.caption({ from: '', text: s, dur: 1.6 }); }
   /** Voice radio: what the recogniser heard becomes the matching command. */
@@ -156,20 +170,20 @@ class App {
     const dt = Math.min((now - this.last) / 1000, 0.1); this.last = now; this.tick = (this.tick ?? 0) + 1; const w = this.world; let view; const run = !this.paused;
     if (this.state === 'replay') { const ev = run ? this.rep.step(dt * this.speed) : []; view = this.rep.view(); for (const e of ev) { if (e.pos) this.fx.explosion(view.t, new THREE.Vector3(...e.pos), e.k === 'kill'); if (e.k === 'radio' && this.speed <= 2) this.caption({ from: e.from, text: e.text, dur: 3 }); } $('rseek').value = (this.rep.t - this.rep.rec.frames[0].t) / Math.max(1, this.rep.end - this.rep.rec.frames[0].t) * 1000; $('rtime').textContent = `${Math.floor(view.t / 60)}:${String(Math.floor(view.t % 60)).padStart(2, '0')}  ${Math.round(view.player.cas)} kt  ${view.player.g.toFixed(1)} G`; }
     else {
-      if (run) { for (let i = 0, n = this.state === 'fly' ? this.speed : 1; i < n; i++) { if (this.state === 'fly') { const c = w.fm.controls, keep = this.ap.on, tmp = keep ? { throttle: c.throttle } : c, stick = this.input.apply(tmp, dt, w.fm.wow); if (keep && (stick || this.input.thrTouched)) { this.ap.disengage(); this.toast('Autopilot off'); } if (!this.ap.on) { c.pitch = this.input.pitch * (cfg.invert ? -1 : 1); c.roll = this.input.roll; c.yaw = this.input.yaw; c.brake = this.input.brake ? 1 : 0; c.airbrake = this.input.brake ? 1 : 0; } w.trigger = this.input.firing; if (w.unlimited && this.input.firing && w.weapon !== 'gun' && w.time - w.lastShot > 0.5) w.fire(); } this.ap.update(dt); w.step(dt); if (this.state === 'fly') this.rec.update(); } }
+      if (run) { for (let i = 0, n = this.state === 'fly' ? this.speed : 1; i < n; i++) { if (this.state === 'fly') { const c = w.fm.controls, keep = this.ap.on, tmp = keep ? { throttle: c.throttle } : c, stick = this.input.apply(tmp, dt, w.fm.wow); if (keep && (stick || this.input.thrTouched)) { this.ap.disengage(); this.toast('Autopilot off'); } if (!this.ap.on) { c.pitch = this.input.pitch * (cfg.invert ? -1 : 1); c.roll = this.input.roll; c.yaw = this.input.yaw; c.brake = this.input.brake ? 1 : 0; c.airbrake = this.input.brake ? 1 : 0; } w.trigger = this.input.firing; if (w.start?.phase === 'ready' && this.input.brake && !this.brakeHeld) { if (w.start.release()) this.toast('Brakes off. Rolling!'); } this.brakeHeld = this.input.brake; if (w.unlimited && this.input.firing && w.weapon !== 'gun' && w.time - w.lastShot > 0.5) w.fire(); } this.ap.update(dt); w.step(dt); if (this.state === 'fly') this.rec.update(); } }
       view = this.liveView();
     }
     const air = AIRFRAMES[this.state === 'replay' ? this.rep.rec.meta.airframe : w.airframe], lo = LOADOUTS[this.state === 'replay' ? this.rep.rec.meta.loadout : this.hero ? cfg.loadout : this.opts.loadout], P = view.player; P.eye = air.eye; P.span = air.span; P.tail = air.tail; const mode = this.rig.mode, inside = !this.hero && (mode === 'cockpit' || mode === 'mfd');
     // models
-    const pm = this.mesh('player', () => buildModel(air.model, lo)); pm.position.copy(P.pos); pm.quaternion.copy(P.quat); pm.visible = !inside && !P.crashed && mode !== 'pod'; animate(pm, P, view.t);
+    const pm = this.mesh('player', () => buildModel(air.model, lo)); pm.position.copy(P.pos); pm.quaternion.copy(P.quat); pm.visible = !inside && !P.crashed && mode !== 'pod'; animate(pm, P, view.t); { const sc = this.state === 'fly' && w.start && !w.start.done && w.start.cold; for (const x of pm.userData.pilotParts ?? []) x.visible = !sc; }
     for (const j of view.jets) { const m = this.mesh(j.id, () => buildModel(j.type, LOADOUTS.intercept)); m.position.copy(j.pos); m.quaternion.copy(j.quat); animate(m, j, view.t); }
     if (this.state === 'fly') for (const t of w.ground) { const m = this.mesh('g:' + t.id, () => { const g = groundModel(t.kind); g.position.set(t.pos.x, this.hf.height(t.pos.x, t.pos.z), t.pos.z); g.rotation.y = t.heading; return g; }); m.position.y = this.hf.height(t.pos.x, t.pos.z) + (this.rig.mode === 'pod' ? 0.5 : clamp(this.rig.cam.position.distanceTo(t.pos) / 400, 0, 25)); if (m.userData.turret) m.userData.turret.rotation.y = -t.aim - m.rotation.y; if (!t.alive && !m.userData.wrecked) { m.userData.wrecked = true; wreck(m); } }
     const st = this.state === 'fly' ? w.start : null;
-    if (st && (!st.done || (w.fm.wow && w.fm.vel.length() < 40))) { const o = this.mesh('orp', () => orpProps(air.eye)); if (!o.userData.placed) { o.userData.placed = true; o.position.set(P.pos.x, this.hf.height(P.pos.x, P.pos.z), P.pos.z); o.rotation.y = -w.fm.heading * DEG; } const away = st.i > 4 || st.done; o.children.forEach((c, i) => { if (i === 1) c.visible = st.phase !== 'cockpit' || st.i < 1; }); for (const [i, c] of o.userData.crew.entries()) if (away) c.position.x = lag(c.position.x, i ? 14 : -14, 2, dt); }
+    if (st && (!st.done || (w.fm.wow && w.fm.vel.length() < 40))) { const o = this.mesh('orp', () => orpProps(air.eye, this.hf.base.name)); if (!o.userData.placed) { o.userData.placed = true; o.position.set(P.pos.x, this.hf.height(P.pos.x, P.pos.z), P.pos.z); o.rotation.y = -w.fm.heading * DEG; } const away = st.phase === 'ready' || st.done; o.children.forEach((c, i) => { if (i === 1) c.visible = st.cold || st.phase === 'cockpit'; }); for (const [i, c] of o.userData.crew.entries()) if (away) c.position.x = lag(c.position.x, i ? 14 : -14, 2, dt); }
     for (const s of view.missiles) { const m = this.mesh(s.id, () => missileMesh(s.key)); m.position.copy(s.pos); m.lookAt(q1.copy(s.pos).sub(s.vel)); }
     for (const [id, m] of this.models) if (m.userData.seen !== this.tick) { this.scene.remove(m); this.models.delete(id); }
     // camera
-    const tg = this.state === 'fly' ? w.sensors.target : null, tv = view.jets.find(j => j.id === tg?.id); this.rig.shake = Math.max(this.rig.shake * Math.exp(-dt * 3), run && P.g > 4 ? (P.g - 4) * 0.35 : 0, run && P.ab > 0.3 && P.cas < 200 ? 0.7 : 0, run && P.alpha > 18 && !this.hero ? 1.2 : 0); if (st && !st.done && st.phase !== 'cockpit') this.scene3(st, P, air, dt); else if (this.rig.mode === 'scene') this.setView('cockpit');
+    const tg = this.state === 'fly' ? w.sensors.target : null, tv = view.jets.find(j => j.id === tg?.id); this.rig.shake = Math.max(this.rig.shake * Math.exp(-dt * 3), run && P.g > 4 ? (P.g - 4) * 0.35 : 0, run && P.ab > 0.3 && P.cas < 200 ? 0.7 : 0, run && P.alpha > 18 && !this.hero ? 1.2 : 0); if (st && !st.done && st.cold) this.scene3(st, P, air, dt); else if (this.rig.mode === 'scene') this.setView('cockpit');
     const ag = this.state === 'fly' && WEAPONS[w.weapon]?.ground ? w.gtarget : null;
     let cam = this.rig.update(run ? dt : 0.0001, view, ag?.pos ?? tv?.pos ?? tg?.pos, this.w / this.h);
     if (this.hero) { const a = now / 1000 * 0.05, nar = this.w < 760, fw = q1.copy(P.vel).setY(0).normalize(), rt = q2.set(-fw.z, 0, fw.x); cam.position.copy(P.pos).addScaledVector(fw, 9.5 + Math.sin(a) * 2.5).addScaledVector(rt, 10.5).add(q3.set(0, 3.6 + Math.sin(a * 0.7) * 1.3, 0)); cam.fov = nar ? 62 : 48; cam.near = 1; q3.copy(P.pos); if (nar) q3.y -= 4.2; else q3.addScaledVector(fw, 0.0).add(q4.copy(P.pos).sub(cam.position).cross(q5.set(0, 1, 0)).normalize().multiplyScalar(-4.2)); cam.lookAt(q3); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
@@ -209,7 +223,7 @@ function buildMenu() {
   const radio = (id, key, items) => { $(id).insertAdjacentHTML('beforeend', items.map(([k, t, s]) => `<label class="opt"><input type="radio" name="${key}" value="${k}" ${cfg[key] === k ? 'checked' : ''}><span><b>${t}</b><small>${s}</small></span></label>`).join('')); $(id).onchange = e => { cfg[key] = e.target.value; store.set('cfg', cfg); if (key === 'airframe') app?.attract(); }; };
   radio('f-mode', 'mode', Object.entries(MODES).map(([k, [t, s]]) => [k, t, s])); radio('f-hist', 'mission', Object.entries(HISTORY).map(([k, h]) => [k, `${h.date}: ${h.title}`, h.note]));
   const showHist = () => { $('f-hist').hidden = cfg.mode !== 'history'; }; showHist(); $('f-mode').addEventListener('change', showHist); radio('f-airframe', 'airframe', Object.entries(AIRFRAMES).map(([k, a]) => [k, a.name, a.note]));
-  const sel = (id, key, o) => { const s = $(id); s.innerHTML = Object.entries(o).map(([k, v]) => `<option value="${k}" title="${v.note ?? ''}">${v.name}</option>`).join(''); s.value = cfg[key]; s.onchange = () => { cfg[key] = s.value; store.set('cfg', cfg); if (key === 'time') app?.setLightIf(s.value); if (key === 'loadout') app?.attract(); }; }; sel('s-loadout', 'loadout', LOADOUTS); sel('s-start', 'start', STARTS); sel('s-weapons', 'weapons', ARMAMENT); sel('s-difficulty', 'difficulty', DIFFICULTY); sel('s-time', 'time', TIMES);
+  const sel = (id, key, o) => { const s = $(id); s.innerHTML = Object.entries(o).map(([k, v]) => `<option value="${k}" title="${v.note ?? ''}">${v.name}</option>`).join(''); s.value = cfg[key]; s.onchange = () => { cfg[key] = s.value; store.set('cfg', cfg); if (key === 'time') app?.setLightIf(s.value); if (key === 'loadout') app?.attract(); }; }; sel('s-loadout', 'loadout', LOADOUTS); sel('s-start', 'start', STARTS); sel('s-base', 'base', BASES); sel('s-weapons', 'weapons', ARMAMENT); sel('s-difficulty', 'difficulty', DIFFICULTY); sel('s-time', 'time', TIMES);
   $('go').onclick = () => app.start(cfg); $('b-keys').onclick = () => dialog(`<header><h2>Controls</h2><p>A gamepad works too: right trigger is throttle, A fires.</p></header><div>${keysHtml()}<div class="btns"><button class="main" data-a="ok">Close</button></div></div>`); $('b-set').onclick = () => settings(); $('b-replay').onclick = async () => { const r = app.lastRec ?? (await loadReplay()); if (r) app.replay(r); };
   $('rplay').onclick = () => { app.paused = !app.paused; if (!app.paused && app.rep.t >= app.rep.end) app.rep.seek(0); $('rplay').textContent = app.paused ? 'Play' : 'Pause'; }; $('rexit').onclick = () => { $('obj').hidden = false; app.menu(); }; $('rspeed').onclick = () => { app.speed = { 1: 2, 2: 4, 4: 8, 8: 0.25, 0.25: 0.5, 0.5: 1 }[app.speed] ?? 1; $('rspeed').textContent = '×' + app.speed; }; $('rseek').oninput = e => { const F = app.rep.rec.frames; app.fx.reset(); $('radio').innerHTML = ''; app.rep.seek(F[0].t + e.target.value / 1000 * (app.rep.end - F[0].t)); };
   $('rcsv').onclick = async () => { try { await navigator.clipboard.writeText(telemetryCsv(app.rep.rec)); $('rcsv').textContent = 'Copied as CSV'; } catch { $('rcsv').textContent = 'Copy blocked'; } setTimeout(() => ($('rcsv').textContent = 'Copy telemetry'), 2000); };
@@ -223,7 +237,7 @@ function buildTouch() {
 (async () => {
   buildMenu(); showLog();
   try {
-    const hf = await Heightfield.load(sector.terrain, io, sector.base, n => ($('golabel').textContent = `Loading terrain ${(n / 1048576).toFixed(1)} of 6.2 MB`)); $('golabel').textContent = 'Building the valley'; await new Promise(r => setTimeout(r, 30));
+    const hf = await Heightfield.load(sector.terrain, io, sector.base, n => ($('golabel').textContent = `Loading terrain ${(n / 1048576).toFixed(1)} of 6.2 MB`)); for (const fb of sector.forward ?? []) hf.addBase({ ...fb, ...xz(fb.lat, fb.lon) }); $('golabel').textContent = 'Building the valley'; await new Promise(r => setTimeout(r, 30));
     app = new App(hf); app.lit = cfg.time; buildTouch(); $('golabel').textContent = 'Start sortie'; $('go').disabled = false; $('b-replay').hidden = !(await loadReplay()); globalThis.__app = app;
   } catch (e) { console.error(e); $('golabel').textContent = 'Could not start'; $('tag').textContent = /webgl/i.test(e.message) ? 'This browser or device has WebGL turned off, and the simulator needs it.' : `Terrain did not load (${e.message}). Reload to try again.`; }
 })();

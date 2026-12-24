@@ -19,11 +19,11 @@ function runwayTexture(b) {
     g.save(); g.translate(128, 78 * k); g.scale(1, -1 * k / w * 1.9); g.scale(1, -1); g.scale(1, -1); g.font = 'bold 92px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.scale(1, -1); g.scale(1, -1); g.fillText(num, 0, 0); g.restore(); g.restore();
   };
   // canvas y runs from the 25 end (v=1) down to the 07 end
-  g.save(); end(true, '07'); g.restore(); end(false, '25');
+  g.save(); end(true, b.landing ?? '07'); g.restore(); end(false, b.takeoff ?? '25');
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t;
 }
 
-export function buildAirbase(hf, rand, makeParked) {
+export function buildAirbase(hf, rand, makeParked, { town = true } = {}) {
   const g = new THREE.Group(), b = hf.base, L = b.length, W = b.width; const P = (s, o, up = 0) => { const p = hf.runwayPoint(s, o); return new THREE.Vector3(p.x, hf.height(p.x, p.z) + up, p.z); };
   const yaw = -b.heading * DEG;                                    // local -Z points along runway 07
   const strip = (s0, s1, o0, o1, n, m, lift, uv) => {
@@ -59,7 +59,7 @@ export function buildAirbase(hf, rand, makeParked) {
   for (let i = 0; i < 4; i++) { const m = makeParked(); put(m, 230 + i * 78, 190, 2.35, Math.PI / 2); m.traverse(x => { x.castShadow = i < 2; }); }
   // settlement: flat-roofed houses and poplars on level ground away from the strip
   const H = [], T = []; let tries = 0;
-  while ((H.length < 900 || T.length < 1100) && tries++ < 30000) {
+  while (town && (H.length < 900 || T.length < 1100) && tries++ < 30000) {
     const cl = rand() < 0.72, r = Math.sqrt(rand()) * (cl ? 2300 : 6500), a = rand() * 6.283, x = (cl ? 900 : 0) + Math.cos(a) * r, z = (cl ? -2300 : 600) + Math.sin(a) * r * (cl ? 0.75 : 1), { s, o } = hf.runwayCoords(x, z);
     if (Math.abs(o) < 340 && Math.abs(s) < L / 2 + 1700) continue; const h = hf.height(x, z); if (Math.abs(hf.height(x + 25, z) - h) + Math.abs(hf.height(x, z + 25) - h) > 5) continue;
     if (H.length < 900) H.push([x, h, z, 7 + rand() * 11, 3.2 + rand() * 5, 7 + rand() * 9, rand() * 0.6 + 0.4, rand()]); else T.push([x, h, z, 5 + rand() * 8, rand()]);
