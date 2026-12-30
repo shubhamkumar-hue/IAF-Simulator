@@ -1,351 +1,266 @@
 import * as THREE from '../core/three.js';
 import { DEG } from '../core/math.js';
+import { Builder, finish, body, intake, loft, smooth, paintPatch, bake, both } from './aircraftGeo.js';
+import { Air, airman, F as FN, LIV, PARTS, HOTM, assemble, gearLeg, livery, missileMesh, tank, wells } from './aircraftBuild.js';
+export { missileMesh };
 
 const mat = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.25, side: THREE.DoubleSide, ...o });
-/** Two-tone livery with soft camouflage edges, panel lines, rivets and weathering, evaluated in model space. */
-function skin(top, belly, patch, o = {}) {
-  const m = mat(0xffffff, { roughness: 0.5, metalness: 0.12, ...o }), c = [top, belly, patch].map(x => new THREE.Color(x));
-  m.onBeforeCompile = s => {
-    s.uniforms.uT = { value: c[0] }; s.uniforms.uB = { value: c[1] }; s.uniforms.uP = { value: c[2] };
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; varying vec3 vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO = position; vON = normal;');
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-      varying vec3 vO, vON; uniform vec3 uT, uB, uP;
-      float h2(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5); }
-      float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + 1.0), f.x), f.y); }
-      float ln(float x, float w, float s){ float d = abs(fract(x / s) - 0.5) * s; float a = max(fwidth(x), 1e-4); return 1.0 - smoothstep(w, w + a * 1.2, (0.5 * s - d)); }`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
-      float nb = vn(vO.zx * 0.42 + 3.7) * 0.7 + vn(vO.zx * 1.1) * 0.3; float side = smoothstep(-0.05, 0.12, vO.y + (nb - 0.5) * 0.35 + abs(vON.y) * sign(vON.y) * 0.5);
-      vec3 liv = mix(uB, mix(uT, uP, smoothstep(0.52, 0.56, nb)), side);
-      float fade = 1.0 - smoothstep(0.02, 0.09, fwidth(vO.z)); float l = max(ln(vO.z, 0.006, 1.15), ln(vO.x + vO.y * 0.6, 0.006, 0.86)); float rv = (1.0 - smoothstep(0.008, 0.016, length(vec2(fract(vO.z * 9.0) - 0.5, (fract((vO.z) / 1.15 + 0.035) - 0.0)) * vec2(0.11, 1.15)))) * 0.4;
-      liv *= 1.0 - fade * 0.26 * l; liv *= 0.9 + 0.2 * vn(vO.zx * vec2(1.2, 7.0)); diffuseColor.rgb = liv;`);
-  }; m.customProgramCacheKey = () => 'skin'; return m;
-}
 const M = {
-  tTop: skin(0x53635f, 0x858e87, 0x465652), rTop: skin(0x68747c, 0x7f8a90, 0x5d6972), fTop: skin(0x49647c, 0x8fa3ae, 0x2d4051),
-  suTop: skin(0x7d8b97, 0xa9b4bd, 0x66778a), mTop: skin(0x6c7f93, 0x9cabb7, 0x55687d), vipBlue: mat(0x1f4fa0, { metalness: 0.1 }),
-  grey: mat(0x79838c), greyD: mat(0x5e6870), pod: mat(0x1c2126, { roughness: 0.35 }), dark: mat(0x23272b, { roughness: 0.7 }), metal: mat(0x6b645c, { metalness: 0.85, roughness: 0.38 }), radome: mat(0x3d444a, { roughness: 0.6 }),
-  glass: new THREE.MeshStandardMaterial({ color: 0x2b2412, metalness: 0.9, roughness: 0.08, envMapIntensity: 1.6 }),
-  white: mat(0xdfe4e8, { metalness: 0.05 }), tyre: mat(0x16181a, { roughness: 0.95 }), missile: mat(0xd9dcdd, { metalness: 0.1 }), hole: new THREE.MeshBasicMaterial({ color: 0x07090a, side: THREE.DoubleSide }),
+  dark: mat(0x23272b, { roughness: 0.7 }), glass: new THREE.MeshStandardMaterial({ color: 0x2b2412, metalness: 0.9, roughness: 0.08, envMapIntensity: 1.6 }),
+  white: mat(0xdfe4e8, { metalness: 0.05 }), tyre: mat(0x16181a, { roughness: 0.95 }), hole: new THREE.MeshBasicMaterial({ color: 0x07090a, side: THREE.DoubleSide }), metal: mat(0x6b645c, { metalness: 0.85, roughness: 0.38 }), greyD: mat(0x5e6870),
 };
-export const HOT = Object.values(M).filter(m => m.emissive);
-/** Clear canopy, so the pilot and seat are visible from outside. */
-const CLEAR = new THREE.MeshPhysicalMaterial({ color: 0x8fa09c, transparent: true, opacity: 0.4, roughness: 0.04, metalness: 0, side: THREE.DoubleSide, depthWrite: false, envMapIntensity: 2.2, clearcoat: 1 });
-
-/** Loft a skin through elliptical-ish sections: [z, halfWidth, halfHeight, y, squareness]. */
-function loft(secs, seg = 28, x0 = 0) {
-  const p = [], id = [];
-  for (const [z, w, h, y = 0, e = 1] of secs) for (let i = 0; i <= seg; i++) { const a = i / seg * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); p.push(x0 + Math.sign(c) * Math.abs(c) ** e * w, y + Math.sign(s) * Math.abs(s) ** e * h, z); }
-  for (let j = 0; j < secs.length - 1; j++) for (let i = 0; i < seg; i++) { const a = j * (seg + 1) + i, b = a + seg + 1; id.push(a, a + 1, b, b, a + 1, b + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(id); g.computeVertexNormals(); return g;
-}
-/** Thin aerofoil panel between two chords, each [x, y, zLeading, zTrailing]. */
-function panel(r, t, tc = 0.05) {
-  const cs = [0, 0.04, 0.15, 0.35, 0.65, 1], th = [0, 0.45, 0.85, 1, 0.65, 0.04], p = [], id = [], ring = [];
-  const dir = new THREE.Vector3(t[0] - r[0], t[1] - r[1], 0).normalize(), nx = -dir.y, ny = dir.x;
-  for (const [i, s] of [[0, r], [1, t]]) { const c = s[3] - s[2]; for (const sg of [1, -1]) for (let k = 0; k < cs.length; k++) { const o = sg * th[k] * c * tc / 2 * (i ? 0.7 : 1); p.push(s[0] + nx * o, s[1] + ny * o, s[2] + cs[k] * c); } }
-  const K = cs.length; for (const sg of [0, 1]) for (let k = 0; k < K - 1; k++) { const a = sg * K + k, b = a + 2 * K; id.push(a, a + 1, b, b, a + 1, b + 1); }
-  for (let k = 0; k < K - 1; k++) { const a = 2 * K + k, b = 3 * K + k; id.push(a, b, a + 1, a + 1, b, b + 1); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(id); const f = g.toNonIndexed(); f.computeVertexNormals(); return f;
-}
+/** Liveries: upper colour, belly colour, second upper tone. */
+const L = {
+  tejas: livery(0x778081, 0xa0a7a7, 0x5f6a6c, { patch: 0.8 }), rafale: livery(0x757e83, 0x8d9599, 0x6b7479, { patch: 0.5 }), su30: livery(0x77818a, 0x9ba4aa, 0x68727b, { patch: 0.6 }), mirage: livery(0x65707b, 0x98a1a7, 0x525d68, { patch: 0.7 }),
+  flanker: livery(0x6d8494, 0x9fb0b9, 0x47586a, { patch: 1 }), j11: livery(0x7c858b, 0xa2a9ad, 0x70797f, { patch: 0.4 }), j10: livery(0x858e95, 0xa9b0b5, 0x79828a, { patch: 0.4 }), f16: livery(0x656d73, 0x929a9f, 0x535b61, { patch: 0.7 }), paf: livery(0x757e84, 0x9ea5a9, 0x5f686e, { patch: 0.7 }),
+  netra: livery(0xc9cdce, 0xc3c8ca, 0xc6cacc, { patch: 0.2, wear: 0.5 }),
+};
+export const HOT = [...Object.values(M).filter(m => m.emissive), ...HOTM];
 const add = (g, geo, m, pos) => { const x = new THREE.Mesh(geo, m); if (pos) x.position.set(...pos); x.castShadow = x.receiveShadow = true; g.add(x); return x; };
-const both = fn => { fn(1); fn(-1); };
 const cyl = (r1, r2, l, s = 16) => new THREE.CylinderGeometry(r1, r2, l, s).rotateX(Math.PI / 2);
-
 function decalTexture(draw, w = 128, h = 128) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; }
-let roundelM, flashM, flashL, serialM, dangerM, scriptM, arrowM;
-/** Side markings: roundel, script name, ejection-seat triangle, rescue arrow. */
-function stencils(g, s, x, y, z) {
-  const q = (m, w, h, dy, dz, dx = 0) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateY(s * Math.PI / 2), m); p.position.set(s * (x + dx), y + dy, z + dz); g.add(p); };
-  q(roundelM, 0.42, 0.42, 0.02, 0.15, 0.025); q(scriptM, 0.72, 0.3, 0.1, -0.72, -0.045); q(dangerM, 0.24, 0.24, 0.22, 0.78, 0.035); q(arrowM, 0.44, 0.13, -0.2, -0.62, -0.02);
+const sootAft = (a, b, k = 1) => finish(null, { rgh: 0.6, soot: p => smooth(a, b, p[2]) * k });
+
+/** Stores, tanks, gear and landing light shared by the flyable jets. */
+function fit(g, key, make, mat, { stores, tanks = [], tankSize, gear, wheel, len, light }) {
+  const u = g.userData; u.stations = {}; for (const [k, x, y, z] of stores) { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); }
+  u.tanks = tanks.map(p => { const t = tank(...tankSize, mat, p); g.add(t); return t; });
+  if (!gear) return g; const [n, m] = gear; u.gear = [gearLeg(n, wheel[0], true, len[0]), gearLeg(m, wheel[1], false, len[1], 1), gearLeg([-m[0], m[1], m[2]], wheel[1], false, len[1], -1)]; u.gear.forEach(x => g.add(x));
+  u.wells = wells(key, make, [[0, n[2] + 0.35, 0.5, 1.2], [m[0] * 0.86, m[2], 0.62, 1.15], [-m[0] * 0.86, m[2], 0.62, 1.15]]); g.add(u.wells);
+  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 4.8, 4.2) })); u.light.position.set(...light); g.add(u.light); return g;
 }
-function decals() {
-  if (roundelM) return;
-  const dm = t => new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide, depthWrite: false });
-  roundelM = dm(decalTexture(c => { for (const [r, f] of [[62, '#ec6a28'], [41, '#f5f5f1'], [21, '#1c8048']]) { c.fillStyle = f; c.beginPath(); c.arc(64, 64, r, 0, 7); c.fill(); } }));
-  flashM = dm(decalTexture((c, w, h) => { ['#e8712a', '#f2f2ee', '#1f7a3d'].forEach((f, i) => { c.fillStyle = f; c.fillRect(i * w / 3, 0, w / 3 + 1, h); }); }));
-  flashL = dm(decalTexture((c, w, h) => { ['#1f7a3d', '#f2f2ee', '#e8712a'].forEach((f, i) => { c.fillStyle = f; c.fillRect(i * w / 3, 0, w / 3 + 1, h); }); }));
-  const txt = (s, font, col, w, h) => dm(decalTexture(c => { c.fillStyle = col; c.font = font; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(s, w / 2, h / 2); }, w, h));
-  serialM = txt('LA-5031', 'bold 58px Saira, Arial', '#14191d', 256, 64); scriptM = txt('Tejas', 'italic 92px "Snell Roundhand", "Segoe Script", "Brush Script MT", cursive', '#14191d', 256, 107);
-  dangerM = dm(decalTexture(c => { c.fillStyle = '#f4f4f0'; c.beginPath(); c.moveTo(4, 8); c.lineTo(124, 8); c.lineTo(64, 122); c.fill(); c.strokeStyle = '#c8232c'; c.lineWidth = 5; c.stroke(); c.fillStyle = '#c8232c'; c.beginPath(); c.moveTo(36, 30); c.lineTo(92, 30); c.lineTo(64, 84); c.fill(); }));
-  arrowM = dm(decalTexture(c => { c.fillStyle = '#f0c419'; c.beginPath(); c.moveTo(0, 20); c.lineTo(170, 20); c.lineTo(170, 2); c.lineTo(254, 32); c.lineTo(170, 62); c.lineTo(170, 44); c.lineTo(0, 44); c.fill(); }, 256, 64));
+const pair = (k, x, y, z) => [[k, x, y, z], [k, -x, y, z]];
+
+function tejasAir() {
+  const a = new Air(), b = a.b, S = sootAft(3.6, 5.4, 0.75);
+  loft(b, [[-7.32, 0.006, 0.006, 0.006, -0.19], [-6.95, 0.014, 0.014, 0.014, -0.185], [-6.5, 0.026, 0.026, 0.026, -0.18]], FN.white, { seg: 10, n: 6 });
+  body(b, { k: 0.22, zones: [[-4.75, FN.radome], [9, S]], prims: [
+    [[-6.6, 0.02, 0.02, 0.02, -0.18], [-6.35, 0.1, 0.1, 0.1, -0.175], [-5.9, 0.22, 0.22, 0.22, -0.15], [-5.3, 0.35, 0.36, 0.36, -0.1], [-4.6, 0.47, 0.49, 0.48, -0.04], [-3.8, 0.56, 0.56, 0.56, 0], [-3, 0.61, 0.6, 0.63, 0], [-2.2, 0.66, 0.64, 0.66, 0], [-1, 0.74, 0.66, 0.7, 0, 0.95, 0.85], [1, 0.78, 0.64, 0.7, 0, 0.95, 0.85], [3, 0.72, 0.6, 0.64, 0, 1, 0.92], [4.6, 0.62, 0.57, 0.58, 0], [5.4, 0.555, 0.55, 0.55, 0]],
+    [[-3.1, 0.1, 0.1, 0.3, 0.5], [-2.6, 0.3, 0.42, 0.4, 0.5], [-2.1, 0.36, 0.57, 0.4, 0.5], [-1.2, 0.38, 0.56, 0.4, 0.47], [1, 0.34, 0.46, 0.4, 0.42], [3, 0.27, 0.35, 0.3, 0.38], [4.6, 0.2, 0.25, 0.3, 0.33], [5.4, 0.14, 0.16, 0.2, 0.32]],
+    [[-1.95, 0.08, 0.12, 0.12, -0.3, 1, 1, 0.8], [-1.5, 0.24, 0.36, 0.38, -0.28, 0.8, 0.8, 0.8], [-0.4, 0.3, 0.42, 0.42, -0.24, 0.85, 0.85, 0.78], [1.2, 0.26, 0.36, 0.36, -0.18, 0.9, 0.9, 0.72], [3, 0.14, 0.2, 0.24, -0.1, 1, 1, 0.6], [4.4, 0.04, 0.06, 0.06, 0, 1, 1, 0.5]],
+    [[-1.9, 0.6, 0.03, 0.03, 0.12], [-0.9, 0.95, 0.07, 0.07, 0.1], [0.2, 1.06, 0.1, 0.1, 0.07], [2.2, 1.06, 0.1, 0.1, 0.06], [4.1, 0.94, 0.03, 0.03, 0.05]]] });
+  both(s => {
+    intake(b, [[-2.42, 0.235, 0.44, 0.42, -0.27, 0.62, 0.72, 0.9], [-1.7, 0.29, 0.47, 0.45, -0.27, 0.7, 0.75, 0.85], [-0.5, 0.26, 0.42, 0.42, -0.25, 0.85, 0.85, 0.8], [0.6, 0.1, 0.2, 0.2, -0.2, 1, 1, 0.75]], LIV, { s, rake: [0.35, -0.12] }); b.geo(new THREE.BoxGeometry(0.018, 0.84, 0.5), LIV, [s * 0.655, -0.27, -2.45]);
+    const st = [[0.6, 0.09, -1.75, 4.62, 0.032], [1.9, 0.06, -0.05, 4.62, 0.038], [4.05, -0.03, 2.75, 4.5, 0.038]], hinge = [[0.6, 3.95], [4.05, 4.02]];
+    a.wing(s, st, { hinge, part: 'fwd', slat: 0.1, breaks: [1.95, 2.95, 3.98] }); a.moving('elevons', s, [2.3, 0.045, 3.98], [3.45, -0.12, 0.07], [[0.86, 0.082, -1.4, 4.62, 0.032], [1.9, 0.06, -0.05, 4.62, 0.038], [4.0, -0.028, 2.68, 4.5, 0.038]], { hinge, part: 'aft', breaks: [0.88, 2.4, 3.98] });
+    for (const [x, z, l] of [[1.6, 1.9, 2.1], [2.45, 2.4, 1.7], [3.25, 3.0, 1.4]]) { a.pylon(s, x, 0.04, -0.27, z, l); a.rail(s, x, -0.29, z - 0.1, l * 0.8); }
+    a.decal('roundel', 1, 1, [s * 2.75, 2.7], 0.95, 0.95); a.decal('roundel', 1, -1, [s * 2.75, 2.7], 0.95, 0.95, { max: 0.05 }); a.decal('roundel', 0, s, [-3.3, 0.02], 0.44, 0.44); a.decal('script', 0, s, [-4.12, 0.1], 0.62, 0.26); a.decal('danger', 0, s, [-2.78, 0.3], 0.2, 0.2); a.decal('arrow', 0, s, [-4.05, -0.17], 0.36, 0.09); a.decal('stencil', 0, s, [-1.2, -0.28], 0.8, 0.33); a.decal('stencil', 0, s, [2.6, -0.1], 0.7, 0.3); a.decal('stencil', 1, 1, [s * 1.7, 1.9], 0.8, 0.33);
+  });
+  a.fin([[0, 0.45, 1.35, 5.2, 0.045], [0, 0.95, 2.35, 5.42, 0.045], [0, 2.95, 4.5, 5.86, 0.04]], { flap: 0.74, breaks: [1.0, 2.62], tip: 0.03 });
+  both(s => { a.decal('flash', 0, s, [4.35, 1.72], 0.6, 0.38, { flip: s > 0 }); a.decal('LA-5031', 0, s, [4.6, 2.2], 0.8, 0.2); });
+  b.geo(new THREE.CapsuleGeometry(0.07, 0.75, 4, 12).rotateX(Math.PI / 2), FN.radomeL, [0, 2.9, 5.2]); b.geo(new THREE.CapsuleGeometry(0.1, 0.9, 4, 12).rotateX(Math.PI / 2), LIV, [0, 0.55, 5.35]);
+  a.nozzle(0, 0, [[5.3, 0.55], [5.6, 0.545], [6.0, 0.5], [6.28, 0.44]], { petals: 14 }); a.flames = [[0, 0, 6.0, 5.6, 0.4]];
+  paintPatch(b, 1, 1, (u, v) => [(u * 2 - 1) * (0.1 + 0.2 * v), -5.5 + v * 0.85], FN.anti, { nu: 8, nv: 8 });
+  a.cockpit([[-4.98, 0.03, 0.02, 0.02, 0.36], [-4.6, 0.25, 0.24, 0.1, 0.42], [-4.1, 0.37, 0.48, 0.12, 0.47], [-3.5, 0.415, 0.65, 0.12, 0.5], [-2.95, 0.4, 0.65, 0.12, 0.5], [-2.45, 0.36, 0.56, 0.12, 0.5], [-2.0, 0.28, 0.42, 0.12, 0.52]], [[0.9, -3.45]], { bows: [[0.29, 0.055], [0.8, 0.05]] });
+  b.tube([0.36, 0.42, -3.95], [0.38, 0.46, -4.35], 0.05, 0.045, FN.grey); b.tube([0.38, 0.46, -4.35], [0.4, 0.47, -5.4], 0.042, 0.03, FN.grey); b.geo(new THREE.CylinderGeometry(0.02, 0.045, 0.14, 12).rotateX(-Math.PI / 2), FN.metal, [0.4, 0.47, -5.46]);
+  a.fin([[0, 1.0, -0.55, -0.25, 0.08], [0, 1.3, -0.42, -0.25, 0.08]], { sub: 1 }, FN.dark); b.geo(new THREE.BoxGeometry(0.015, 0.2, 0.16), FN.dark, [0, -0.8, 0.9]);
+  b.geo(new THREE.CapsuleGeometry(0.17, 1.35, 6, 18).rotateX(Math.PI / 2), FN.greyD, [-0.62, -1.12, -1.1]); b.geo(new THREE.SphereGeometry(0.165, 18, 12), FN.amber, [-0.62, -1.12, -1.86]); a.pylon(-1, 0.62, -0.6, -1.0, -1.1, 0.9, 0.1); a.nav(4.07, -0.03, 3.3); a.glow([4, 4, 4], [0, 2.92, 5.72], 0.035);
+  return a.finish(L.tejas);
 }
-function flame(len, r) {
-  const m = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, uniforms: { uP: { value: 0 }, uT: { value: 0 } },
-    vertexShader: `varying vec2 vU; uniform float uP; void main(){ vU = uv; vec3 p = position; p.z *= 0.35 + 0.65 * uP; gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0); }`,
-    fragmentShader: `varying vec2 vU; uniform float uP, uT; void main(){ float x = 1.0 - vU.y; float d = 0.6 + 0.4 * sin(x * 34.0 - 1.0) * (1.0 - x); float f = pow(1.0 - x, 1.7) * uP * (0.92 + 0.08 * sin(uT * 90.0 + x * 20.0)); vec3 c = mix(vec3(0.25, 0.32, 1.0), vec3(1.0, 0.5, 0.16), smoothstep(0.02, 0.35, x)); c = mix(c, vec3(1.0, 0.85, 0.6), d * 0.5 * (1.0 - x)); gl_FragColor = vec4(c * f * d * 1.7, 1.0); }` });
-  const g = new THREE.CylinderGeometry(r, r * 0.25, len, 20, 8, true).rotateX(-Math.PI / 2).translate(0, 0, len / 2);
-  const mesh = new THREE.Mesh(g, m); mesh.userData.flame = m; mesh.renderOrder = 6; return mesh;
-}
-export function missileMesh(key) {
-  if (key === 'lgb' || key === 'agm') {                                     // Paveway-style bomb with seeker and canards, or a winged ASM
-    const g = new THREE.Group(), L = key === 'lgb' ? 3.9 : 3.9, r = key === 'lgb' ? 0.19 : 0.2, o = key === 'lgb' ? M.olive ?? M.greyD : M.missile;
-    add(g, cyl(r, r * 0.8, L * 0.7), key === 'lgb' ? M.greyD : M.missile, [0, 0, 0.2]); add(g, new THREE.SphereGeometry(r, 14, 10).scale(1, 1, 1.6), M.radome, [0, 0, -L * 0.17]); add(g, cyl(0.08, r * 0.6, 0.7), M.glass, [0, 0, -L * 0.36]);
-    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, fn = add(g, new THREE.BoxGeometry(key === 'lgb' ? 0.55 : 0.9, 0.02, 0.5), M.greyD); fn.position.set(Math.cos(a) * (r + 0.2), Math.sin(a) * (r + 0.2), L * 0.42); fn.rotation.z = a; const c = add(g, new THREE.BoxGeometry(0.28, 0.02, 0.22), M.greyD); c.position.set(Math.cos(a) * (r + 0.1), Math.sin(a) * (r + 0.1), -L * 0.25); c.rotation.z = a; }
-    return g;
-  }
-  if (key === 'manpad') { const g = new THREE.Group(); add(g, cyl(0.04, 0.04, 1.5), M.olive ?? M.greyD, [0, 0, 0]); return g; }
-  const g = new THREE.Group(), L = key === 'meteor' || key === 'r77' || key === 'astra' ? 3.6 : 2.9, r = 0.09;
-  add(g, cyl(r, r, L * 0.86), M.missile, [0, 0, L * 0.07]); add(g, new THREE.ConeGeometry(r, L * 0.14, 14).rotateX(-Math.PI / 2), M.radome, [0, 0, -L * 0.43]);
-  if (key === 'meteor') both(s => add(g, new THREE.BoxGeometry(0.1, 0.11, L * 0.45), M.greyD, [s * 0.1, -0.08, L * 0.16]));
-  for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + Math.PI / 4, f = add(g, new THREE.BoxGeometry(0.24, 0.012, 0.26), M.greyD); f.position.set(Math.cos(a) * 0.18, Math.sin(a) * 0.18, L * 0.42); f.rotation.z = a; if (key !== 'meteor') { const e = add(g, new THREE.BoxGeometry(0.12, 0.012, 0.9), M.greyD); e.position.set(Math.cos(a) * 0.13, Math.sin(a) * 0.13, 0); e.rotation.z = a; } }
-  return g;
-}
-function gearLeg(pos, r, twin, len) {
-  const g = new THREE.Group(); g.position.set(pos[0], pos[1] + len, pos[2]);
-  add(g, new THREE.CylinderGeometry(0.075, 0.09, len, 10), M.white, [0, -len / 2, 0]); add(g, new THREE.CylinderGeometry(0.04, 0.04, len * 0.8, 8), M.white, [0, -len * 0.42, 0.22]).rotation.x = 0.4;
-  const w = twin ? [-0.14, 0.14] : [0]; for (const x of w) { add(g, new THREE.CylinderGeometry(r, r, twin ? 0.16 : 0.28, 22).rotateZ(Math.PI / 2), M.tyre, [x, -len + r, 0]); add(g, new THREE.CylinderGeometry(r * 0.5, r * 0.5, twin ? 0.17 : 0.3, 16).rotateZ(Math.PI / 2), M.white, [x, -len + r, 0]); }
-  return g;
+export function tejas(lo) {
+  const g = assemble('tejas', tejasAir), n = lo?.weapons ?? { bvr: 4, wvr: 2 }, T2 = lo?.tanks === 2;
+  const astra = n.bvr >= 4 ? [...pair('astra', 2.45, -0.42, 1.9), ...(T2 ? pair('astra', 2.9, -0.4, 1.4) : pair('astra', 1.6, -0.42, 1.4))] : pair('astra', T2 ? 2.9 : 1.6, T2 ? -0.4 : -0.42, 1.4);
+  return fit(g, 'tejas', tejasAir, L.tejas, { stores: [...(n.wvr >= 4 ? pair('asraam', 2.45, -0.42, 2.0) : []), ...pair('asraam', 3.25, -0.42, 2.7), ...astra], tanks: lo?.tanks === 1 ? [[0, -1.12, 0.5]] : T2 ? [[1.6, -0.66, 1.4], [-1.6, -0.66, 1.4]] : [], tankSize: [2.35, 0.27], gear: [[0, -2.1, -3.9], [1.1, -2.1, 0.75]], wheel: [0.25, 0.34], len: [1.6, 1.55], light: [0, -1.3, -4.0] });
 }
 
-/** Pilot, seat and coaming seen through the clear canopy. */
-function pilot(g, x, y, z) {
-  const n0 = g.children.length; pilotBody(g, x, y, z); (g.userData.pilotParts ??= []).push(...g.children.slice(n0 + 2));          // seat stays, the pilot can be hidden
+function rafaleAir() {
+  const a = new Air(), b = a.b, S = sootAft(4.6, 6.4, 0.6);
+  body(b, { k: 0.26, zones: [[-6.35, FN.radome], [9, S]], prims: [
+    [[-7.95, 0.012, 0.012, 0.012, -0.2], [-7.7, 0.1, 0.1, 0.1, -0.19], [-7.2, 0.22, 0.22, 0.22, -0.16], [-6.6, 0.33, 0.34, 0.34, -0.11], [-5.9, 0.44, 0.46, 0.46, -0.04], [-5, 0.55, 0.57, 0.57, 0.03], [-4, 0.62, 0.62, 0.64, 0.07], [-3, 0.7, 0.64, 0.66, 0.09, 1, 0.9], [-1.5, 0.86, 0.62, 0.72, 0.08, 1, 0.85], [1, 0.98, 0.58, 0.72, 0.04, 0.95, 0.8], [3.5, 1.0, 0.52, 0.66, 0, 0.9, 0.85], [5.4, 0.94, 0.48, 0.58, 0, 0.85, 0.85], [6.4, 0.84, 0.42, 0.46, 0, 0.8, 0.8]],
+    [[-3.7, 0.12, 0.1, 0.3, 0.6], [-3.2, 0.32, 0.4, 0.4, 0.58], [-2.5, 0.4, 0.52, 0.4, 0.54], [-1, 0.44, 0.5, 0.4, 0.48], [1.5, 0.4, 0.42, 0.4, 0.44], [3.8, 0.3, 0.34, 0.3, 0.4], [5.6, 0.2, 0.22, 0.3, 0.36], [6.4, 0.12, 0.14, 0.2, 0.34]],
+    [[-2.7, 0.1, 0.12, 0.12, -0.44, 1, 1, 0.8], [-2.2, 0.32, 0.36, 0.38, -0.42, 0.8, 0.8, 0.8], [-0.8, 0.42, 0.44, 0.48, -0.38, 0.8, 0.8, 0.78], [1.5, 0.42, 0.42, 0.44, -0.3, 0.85, 0.85, 0.7], [4, 0.44, 0.42, 0.46, -0.1, 1, 1, 0.56], [6.4, 0.44, 0.44, 0.44, 0, 1, 1, 0.52]],
+    [[-3.6, 0.55, 0.03, 0.04, 0.12], [-2.6, 0.95, 0.07, 0.07, 0.08], [-1.4, 1.25, 0.1, 0.1, 0.02], [1, 1.36, 0.13, 0.12, -0.02], [3.5, 1.36, 0.12, 0.1, -0.03], [5.2, 1.24, 0.05, 0.05, -0.03]]] });
+  both(s => {
+    intake(b, [[-3.35, 0.36, 0.42, 0.43, -0.4, 0.72, 0.85, 0.86], [-2.4, 0.43, 0.46, 0.48, -0.4, 0.75, 0.85, 0.84], [-1, 0.42, 0.44, 0.46, -0.38, 0.85, 0.85, 0.8], [0.4, 0.18, 0.2, 0.2, -0.34, 1, 1, 0.8]], LIV, { s, rake: [0.45, -0.25] });
+    a.wing(s, [[0.55, 0.08, -4.1, 4.9, 0.012], [0.92, 0.05, -2.9, 4.9, 0.016], [1.3, 0.0, -1.55, 5.62, 0.034], [5.2, -0.12, 3.5, 5.5, 0.036]], { hinge: [[0.5, 4.88], [5.2, 4.98]], part: 'fwd', slat: 0.08, breaks: [1.55, 3.4, 5.1] });
+    const hinge = [[0.5, 4.88], [5.2, 4.98]]; a.moving('elevons', s, [3.1, -0.055, 4.93], [3.9, -0.12, 0.1], [[1.32, 0, -1.5, 5.62, 0.034], [5.14, -0.118, 3.42, 5.5, 0.036]], { hinge, part: 'aft', breaks: [1.34, 3.2, 5.1] });
+    a.moving('canards', s, [0.8, 0.46, -2.85], [1, 0, 0], [[0.62, 0.45, -3.75, -1.95, 0.05], [1.0, 0.46, -3.5, -1.95, 0.05], [2.55, 0.5, -2.2, -1.62, 0.05]], {});
+    b.tube([s * 5.28, -0.12, 2.35], [s * 5.28, -0.12, 5.2], 0.055, 0.055, FN.grey);
+    for (const [x, z] of [[2.55, 2.4], [3.75, 3.2]]) { a.pylon(s, x, -0.05, -0.36, z, 1.9); a.rail(s, x, -0.39, z - 0.1, 1.4); }
+    a.nozzle(s * 0.52, 0, [[6.3, 0.455], [6.55, 0.45], [6.95, 0.41], [7.22, 0.36]], { petals: 10 }); (a.flames ??= []).push([s * 0.52, 0, 7.0, 5.8, 0.33]);
+    a.decal('roundel', 1, 1, [s * 3.3, 3.3], 1.15, 1.15); a.decal('roundel', 1, -1, [s * 3.1, 3.3], 1.1, 1.1); a.decal('roundel', 0, s, [-1.2, -0.3], 0.62, 0.62); a.decal('danger', 0, s, [-4.0, 0.36], 0.2, 0.2); a.decal('arrow', 0, s, [-5.3, -0.05], 0.36, 0.09); a.decal('iafe', 0, s, [0.9, -0.28], 1.5, 0.19); a.decal('stencil', 0, s, [2.8, -0.3], 0.8, 0.33); a.decal('stencil', 1, 1, [s * 2.0, 1.5], 0.8, 0.33);
+  });
+  a.fin([[0, 0.55, 1.9, 5.9, 0.045], [0, 1.0, 2.85, 6.02, 0.045], [0, 3.95, 5.4, 6.72, 0.04]], { flap: 0.75, breaks: [1.1, 3.3], tip: 0.03 }); both(s => { a.decal('flash', 0, s, [5.05, 2.35], 0.72, 0.46, { flip: s > 0 }); a.decal('RB 008', 0, s, [5.3, 2.95], 0.8, 0.2); });
+  b.geo(new THREE.CapsuleGeometry(0.075, 1.15, 4, 12).rotateX(Math.PI / 2), FN.radomeL, [0, 3.92, 6.15]); b.geo(new THREE.CapsuleGeometry(0.13, 0.9, 4, 12).rotateX(Math.PI / 2), LIV, [0, 0.52, 6.15]);
+  a.cockpit([[-6.25, 0.03, 0.02, 0.02, 0.36], [-5.8, 0.26, 0.27, 0.1, 0.44], [-5.3, 0.39, 0.5, 0.12, 0.5], [-4.7, 0.445, 0.68, 0.12, 0.53], [-4.1, 0.43, 0.67, 0.12, 0.54], [-3.5, 0.37, 0.56, 0.12, 0.55], [-3.0, 0.27, 0.42, 0.12, 0.57]], [[0.98, -4.75]], { bows: [[0.28, 0.055], [0.86, 0.05]] });
+  b.tube([0.34, 0.5, -5.3], [0.4, 0.66, -5.75], 0.055, 0.045, FN.grey); b.tube([0.4, 0.66, -5.75], [0.44, 0.74, -6.95], 0.042, 0.032, FN.grey); b.geo(new THREE.CylinderGeometry(0.022, 0.048, 0.15, 12).rotateX(-Math.PI / 2), FN.metal, [0.442, 0.745, -7.02]);
+  b.geo(new THREE.SphereGeometry(0.1, 14, 10), FN.glass, [0.13, 0.5, -6.22]); a.nav(5.33, -0.12, 2.6); return a.finish(L.rafale);
 }
-function pilotBody(g, x, y, z) {
-  add(g, new THREE.BoxGeometry(0.4, 0.72, 0.16), M.dark, [x, y - 0.12, z + 0.36]).rotation.x = -0.22; add(g, new THREE.BoxGeometry(0.3, 0.2, 0.14), M.dark, [x, y + 0.27, z + 0.44]);
-  const olive = P_OLIVE; add(g, new THREE.CapsuleGeometry(0.17, 0.2, 4, 12).rotateZ(Math.PI / 2), olive, [x, y - 0.22, z + 0.08]); add(g, new THREE.SphereGeometry(0.155, 18, 14).scale(0.95, 1.05, 1.08), M.white, [x, y + 0.06, z]);
-  add(g, new THREE.SphereGeometry(0.15, 16, 10, 0, Math.PI, 0.9, 1.0).rotateY(Math.PI), M.glass, [x, y + 0.055, z - 0.035]); add(g, new THREE.ConeGeometry(0.065, 0.11, 10).rotateX(-Math.PI / 2), M.greyD, [x, y - 0.07, z - 0.14]); for (const s of [-1, 1]) { const arm = add(g, new THREE.CapsuleGeometry(0.055, 0.32, 3, 8), olive, [x + s * 0.23, y - 0.38, z - 0.12]); arm.rotation.x = 1.0; }
+export function rafale(lo) {
+  const g = assemble('rafale', rafaleAir), n = lo?.weapons ?? { bvr: 4, wvr: 2 };
+  return fit(g, 'rafale', rafaleAir, L.rafale, { stores: [...(n.bvr >= 2 ? pair('meteor', 0.95, -1.0, 2.6) : []), ...(n.bvr >= 4 ? pair('meteor', 3.75, -0.52, 3.0) : []), ...pair('mica', 5.4, -0.24, 3.4), ...(n.wvr >= 4 ? pair('mica', 3.75, -0.52, 3.0) : [])], tanks: lo?.tanks === 1 ? [[0, -1.18, 0.6]] : lo?.tanks === 2 ? [[2.55, -0.74, 2.0], [-2.55, -0.74, 2.0]] : [], tankSize: [2.7, 0.31], gear: [[0, -2.35, -5.0], [1.7, -2.35, 0.9]], wheel: [0.27, 0.38], len: [1.75, 1.8], light: [0, -1.5, -5.1] });
 }
-const P_OLIVE = mat(0x4b5140, { roughness: 0.95, metalness: 0 });
 
-export function tejas(loadout) {
-  decals(); const g = new THREE.Group(), u = g.userData, sk = M.tTop;
-  add(g, loft([[-7.3, 0.012, 0.012, -0.18], [-6.6, 0.018, 0.018, -0.17], [-6.58, 0.03, 0.03, -0.17]], 10), M.white);                         // air-data boom
-  add(g, loft([[-6.6, 0.03, 0.03, -0.17], [-6.1, 0.17, 0.17, -0.15], [-5.5, 0.32, 0.33, -0.1], [-4.95, 0.43, 0.45, -0.05]]), M.tTop);
-  add(g, loft([[-4.95, 0.43, 0.45, -0.05], [-4.2, 0.53, 0.57, 0], [-3.2, 0.62, 0.66, 0.02], [-2.2, 0.7, 0.72, 0.02], [-1.2, 0.86, 0.74, 0, 0.88], [0.4, 0.95, 0.74, -0.02, 0.86], [2.4, 0.9, 0.7, -0.02, 0.9], [4.2, 0.72, 0.62, 0], [5.3, 0.58, 0.55, 0]], 36), sk);
-  add(g, loft([[-2.7, 0.2, 0.3, 0.75], [-1.6, 0.36, 0.42, 0.68], [0.2, 0.34, 0.36, 0.6], [2.4, 0.26, 0.28, 0.55], [4.6, 0.15, 0.15, 0.5]]), sk);
+/** Flanker family: drooped nose, humped cockpit, wide lifting body with slung nacelles, twin fins on tail booms and the long stinger. */
+function flankerAir(iaf, plaaf) {
+  const a = new Air(), b = a.b, S = sootAft(5.5, 9.5, 0.45), mats = iaf ? L.su30 : plaaf ? L.j11 : L.flanker;
+  body(b, { k: 0.34, seg: 27, uvR: 1.05, step: 0.2, zones: [[-9.05, iaf || plaaf ? FN.radomeL : FN.white], [20, S]], prims: [
+    [[-11.2, 0.012, 0.012, 0.012, -0.44], [-10.9, 0.12, 0.12, 0.12, -0.43], [-10.3, 0.28, 0.28, 0.28, -0.38], [-9.6, 0.44, 0.45, 0.45, -0.29], [-8.8, 0.58, 0.6, 0.58, -0.17], [-7.9, 0.68, 0.72, 0.68, -0.05], [-7, 0.74, 0.78, 0.74, 0.03], [-6, 0.77, 0.8, 0.77, 0.08], [-5, 0.8, 0.8, 0.77, 0.1], [-3.8, 0.84, 0.76, 0.74, 0.1], [-2.4, 0.9, 0.68, 0.66, 0.08], [-0.5, 0.94, 0.58, 0.54, 0.06], [2, 0.9, 0.48, 0.44, 0.04], [5, 0.72, 0.38, 0.36, 0.02], [7.5, 0.5, 0.31, 0.32, 0], [9, 0.36, 0.26, 0.27, 0], [10.3, 0.24, 0.21, 0.21, 0], [10.8, 0.17, 0.15, 0.15, 0], [10.95, 0.05, 0.05, 0.05, 0]],
+    [[-4.9, 0.12, 0.1, 0.3, 0.68], [-4.4, 0.34, 0.52, 0.4, 0.6], [-3.6, 0.46, 0.66, 0.5, 0.52], [-2.4, 0.56, 0.62, 0.5, 0.42], [-0.6, 0.6, 0.52, 0.4, 0.32], [2, 0.52, 0.42, 0.4, 0.22], [5, 0.4, 0.32, 0.3, 0.14], [8, 0.24, 0.24, 0.3, 0.06], [10.2, 0.12, 0.14, 0.14, 0.03]],
+    [[-5.6, 0.5, 0.03, 0.04, 0.16], [-4.4, 0.95, 0.06, 0.08, 0.14], [-3, 1.5, 0.12, 0.14, 0.1], [-1.4, 2.15, 0.22, 0.2, 0.06], [0.5, 2.5, 0.3, 0.22, 0.02], [3, 2.55, 0.32, 0.22, 0], [5.6, 2.5, 0.28, 0.2, -0.04], [7.4, 2.35, 0.2, 0.18, -0.08], [8.6, 1.9, 0.08, 0.1, -0.1]],
+    [[-1.4, 0.3, 0.06, 0.1, -0.1, 1, 1, 1.5], [0, 0.62, 0.3, 0.5, -0.12, 1, 0.8, 1.5], [3, 0.7, 0.5, 0.7, -0.16, 1, 0.95, 1.5], [6, 0.68, 0.62, 0.7, -0.22, 1, 1, 1.5], [8.2, 0.6, 0.6, 0.6, -0.25, 1, 1, 1.5]]] });
   both(s => {
-    add(g, loft([[-2.35, 0.24, 0.46, -0.3, 0.72], [-1.6, 0.34, 0.5, -0.3, 0.75], [-0.4, 0.34, 0.46, -0.26, 0.8], [1.6, 0.16, 0.24, -0.2]], 22, s * 0.86), sk); add(g, new THREE.PlaneGeometry(0.4, 0.8), M.hole, [s * 0.86, -0.3, -2.36]); add(g, new THREE.BoxGeometry(0.02, 0.8, 0.34), sk, [s * 0.65, -0.3, -2.42]);
-    // compound delta: shallow inboard sweep, steep outboard panel, slats and elevons
-    add(g, panel([s * 0.72, 0.12, -1.35, 3.9], [s * 1.95, 0.06, -0.05, 4.05], 0.035), sk); add(g, panel([s * 1.95, 0.06, -0.05, 4.05], [s * 4.05, -0.03, 2.75, 4.25], 0.042), sk);
-    const ev = new THREE.Group(); ev.position.set(0, 0.03, 4.0); add(ev, panel([s * 0.85, 0, -0.04, 0.62], [s * 3.95, -0.05, 0.16, 0.55], 0.05), sk); g.add(ev); (u.elevons ??= []).push({ m: ev, s });
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 2.75, 0.125, 2.75); g.add(r); const r2 = r.clone(); r2.position.y = -0.1; g.add(r2);
-    stencils(g, s, 0.62, 0.02, -3.45);
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.4).rotateY(s * Math.PI / 2), s > 0 ? flashM : flashL); fl.position.set(s * 0.085, 1.45, 4.35); g.add(fl);
-    const no = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.24).rotateY(s * Math.PI / 2), serialM); no.position.set(s * 0.08, 1.86, 4.5); g.add(no);
-    for (const [x, z, l] of [[1.6, 1.9, 2], [2.45, 2.4, 1.6], [3.25, 3.0, 1.3]]) add(g, new THREE.BoxGeometry(0.075, 0.3, l), M.greyD, [s * x, -0.13, z]);
+    intake(b, [[-2.75, 0.5, 0.62, 0.62, -0.85, 0.32, 0.36, 1.5], [-1.6, 0.56, 0.68, 0.66, -0.82, 0.4, 0.45, 1.5], [0, 0.62, 0.68, 0.66, -0.72, 0.55, 0.6, 1.5], [2.4, 0.67, 0.68, 0.68, -0.5, 0.8, 0.85, 1.5], [4.6, 0.67, 0.66, 0.68, -0.32, 1, 1, 1.5], [6.4, 0.64, 0.6, 0.64, -0.26, 1, 1, 1.5]], LIV, { s, rake: [0, -0.62], deep: 2.4 });
+    a.wing(s, [[0.6, 0.18, -6.6, 2, 0.008], [0.86, 0.17, -5.75, 2, 0.01], [1.12, 0.15, -4.7, 2, 0.013], [1.45, 0.12, -3.6, 2.5, 0.016], [1.9, 0.09, -2.45, 3.5, 0.02], [2.45, 0.05, -1.35, 5.2, 0.032]], { sub: 2 });
+    a.wing(s, [[2.0, 0.06, -1.75, 5.25, 0.04], [2.5, 0.05, -1.3, 5.35, 0.042], [7.25, 0, 3.15, 5.7, 0.04]], { slat: 0.1, flap: 0.76, breaks: [2.75, 4.95, 7.0], tip: 0.05 }); b.tube([s * 7.32, -0.02, 2.75], [s * 7.32, -0.02, 5.6], 0.055, 0.055, FN.grey);
+    loft(b, [[3.6, 0.08, 0.06, 0.06, -0.06], [5, 0.2, 0.17, 0.2, -0.08], [7.5, 0.22, 0.18, 0.2, -0.1], [9.4, 0.16, 0.14, 0.16, -0.12], [10.2, 0.03, 0.04, 0.04, -0.12]], S, { x: s * 2.4, seg: 24 });
+    a.moving(iaf ? 'stabs' : 'stabs', s, [2.5, -0.12, 8.6], [1, 0, 0], [[2.45, -0.12, 7.2, 9.9, 0.04], [2.75, -0.12, 7.4, 10.15, 0.04], [4.9, -0.15, 9.5, 10.95, 0.035]], { tip: 0.02 });
+    a.fin([[s * 2.36, 0.02, 4.7, 8.75, 0.042], [s * 2.36, 0.5, 5.3, 8.95, 0.042], [s * 2.38, 3.75, 8.0, 10.05, 0.038], [s * 2.38, 4.05, 8.55, 10.1, 0.03]], { flap: 0.72, breaks: [0.75, 3.2], tip: 0.02 }); b.geo(new THREE.CapsuleGeometry(0.06, 0.5, 4, 10).rotateX(Math.PI / 2), FN.radomeL, [s * 2.38, 3.3, 10.0]);
+    if (!iaf) a.fin([[s * 2.4, -0.15, 6.3, 8.6, 0.03], [s * 2.42, -1.15, 7.6, 8.7, 0.03]], {});
+    a.nozzle(s * 1.5, -0.25, [[8.0, 0.605], [8.4, 0.62], [8.75, 0.585], [9.2, 0.5], [9.5, 0.45]], { petals: 14, from: 0.38 }); (a.flames ??= []).push([s * 1.5, -0.25, 9.25, 7, 0.42]);
+    for (const [x, z, l] of [[3.6, 2.4, 2.2], [5.2, 3.2, 1.8]]) { a.pylon(s, x, -0.02, -0.35, z, l); a.rail(s, x, -0.37, z, l * 0.8); }
+    if (iaf) {
+      a.moving('canards', s, [0.95, 0.24, -6.05], [1, 0, 0], [[0.66, 0.23, -7.0, -5.35, 0.045], [1.05, 0.24, -6.72, -5.3, 0.045], [2.85, 0.24, -5.1, -4.55, 0.045]], {});
+      a.decal('roundel', 1, 1, [s * 5.0, 3.55], 1.3, 1.3); a.decal('roundel', 1, -1, [s * 4.4, 3.4], 1.2, 1.2); a.decal('roundel', 0, s, [-7.9, -0.05], 0.62, 0.62); a.decal('flash', 0, s, [8.2, 2.35], 0.85, 0.54, { flip: s > 0 }); a.decal('SB 214', 0, s, [8.35, 3.0], 1.0, 0.25); a.decal('danger', 0, s, [-6.9, 0.4], 0.22, 0.22); a.decal('arrow', 0, s, [-8.7, -0.05], 0.4, 0.1); a.decal('stencil', 0, s, [-7.2, -0.35], 0.8, 0.33);
+    } else if (plaaf) { a.decal('plaaf', 1, 1, [s * 5.0, 3.7], 2.2, 1.1); a.decal('plaaf', 1, -1, [s * 4.4, 3.6], 2.0, 1.0); a.decal('star', 0, s, [8.3, 2.6], 1.0, 1.0); a.decal('78231', 0, s, [-7.9, 0], 0.9, 0.22); }
+    a.decal('stencil', 1, 1, [s * 3.0, 1.6], 0.9, 0.37); a.decal('stencil', 0, s, [1.5, -0.7], 0.9, 0.37);
   });
-  add(g, panel([0, 0.42, 1.55, 5.0], [0, 2.95, 4.45, 5.75], 0.055), sk); add(g, new THREE.CapsuleGeometry(0.075, 0.75, 4, 10).rotateX(Math.PI / 2), M.greyD, [0, 2.92, 5.25]); add(g, new THREE.CapsuleGeometry(0.09, 0.95, 4, 10).rotateX(Math.PI / 2), sk, [0, 0.52, 5.35]);
-  const noz = new THREE.CylinderGeometry(0.56, 0.44, 0.95, 28, 1, true).rotateX(-Math.PI / 2).rotateZ(0); add(g, noz, M.metal, [0, 0, 5.72]); add(g, new THREE.CircleGeometry(0.44, 24), M.hole, [0, 0, 5.75]); for (let i = 0; i < 14; i++) { const a = i / 14 * 6.283, p = add(g, new THREE.BoxGeometry(0.02, 0.018, 0.9), M.dark, [Math.cos(a) * 0.5, Math.sin(a) * 0.5, 5.72]); p.rotation.z = a; }
-  const f = flame(4.8, 0.4); f.position.set(0, 0, 6.0); g.add(f); u.flames = [f];
-  pilot(g, 0, 0.86, -3.45); add(g, loft([[-4.7, 0.05, 0.02, 0.5], [-4.35, 0.26, 0.14, 0.52], [-3.95, 0.33, 0.2, 0.55]], 16), M.dark);
-  const can = add(g, loft([[-5.0, 0.03, 0.02, 0.38], [-4.6, 0.24, 0.24, 0.46], [-4.1, 0.36, 0.46, 0.52], [-3.5, 0.41, 0.6, 0.56], [-2.9, 0.38, 0.56, 0.6], [-2.35, 0.24, 0.36, 0.72], [-2.0, 0.1, 0.16, 0.82]], 28), CLEAR); can.castShadow = false; can.renderOrder = 4; u.canopy = can;
-  add(g, new THREE.TorusGeometry(0.4, 0.035, 8, 32, Math.PI).scale(0.94, 1.3, 1.4), sk, [0, 0.5, -4.02]).rotation.x = -0.18;
-  const probe = add(g, cyl(0.035, 0.05, 1.35), M.greyD, [0.4, 0.42, -4.75]); probe.rotation.x = 0.1; add(g, new THREE.BoxGeometry(0.07, 0.12, 0.35), M.greyD, [0.4, 0.34, -4.2]);
-  add(g, new THREE.BoxGeometry(0.02, 0.26, 0.2), M.dark, [0, 1.12, -0.6]); add(g, new THREE.BoxGeometry(0.02, 0.2, 0.16), M.dark, [0, -0.8, 0.6]);
-  const pod = new THREE.Group(); add(pod, new THREE.CapsuleGeometry(0.17, 1.55, 6, 16).rotateX(Math.PI / 2), M.pod); add(pod, new THREE.SphereGeometry(0.165, 14, 10), M.glass, [0, 0, -0.85]); add(pod, new THREE.BoxGeometry(0.07, 0.3, 0.9), M.greyD, [0, 0.26, 0.1]); pod.position.set(-0.62, -1.12, -1.2); g.add(pod);                     // LITENING under the intake
-  u.stations = {}; const n = loadout?.weapons ?? { bvr: 4, wvr: 2 }, st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
-  if (n.wvr >= 4) both(s => st('asraam', s * 2.45, -0.42, 2.0)); both(s => st('asraam', s * 3.25, -0.42, 2.7)); if (n.bvr >= 4) both(s => st('astra', s * 2.45, -0.42, 1.9)); both(s => st('astra', s * 1.6, -0.42, 1.4));
-  u.tanks = []; const tk = (x, y, z) => { const t = new THREE.Group(); add(t, loft([[-2.4, 0.02, 0.02], [-1.8, 0.17, 0.17], [-0.9, 0.26, 0.26], [0.9, 0.26, 0.26], [1.9, 0.15, 0.15], [2.3, 0.03, 0.03]], 18), sk); t.position.set(x, y, z); g.add(t); u.tanks.push(t); };
-  if (loadout?.tanks === 1) tk(0, -1.12, 0.5); if (loadout?.tanks === 2) both(s => tk(s * 1.6, -0.66, 1.4)); if (loadout?.tanks === 2) u.stations.astra?.slice(-2).forEach((m, i) => { m.position.x = (i ? -1 : 1) * 2.9; m.position.y = -0.4; });
-  u.gear = [gearLeg([0, -2.1, -3.9], 0.25, true, 1.6), gearLeg([1.1, -2.1, 0.75], 0.34, false, 1.55), gearLeg([-1.1, -2.1, 0.75], 0.34, false, 1.55)]; u.gear.forEach(x => g.add(x));
-  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.3, -4.0); g.add(u.light);
-  both(s => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 4.05, 0, 3.0); g.add(l); });
-  return g;
+  const two = [[-8.35, 0.03, 0.02, 0.02, 0.48], [-7.95, 0.27, 0.26, 0.1, 0.56], [-7.4, 0.42, 0.5, 0.12, 0.62], [-6.6, 0.48, 0.66, 0.12, 0.66], [-5.8, 0.48, 0.7, 0.12, 0.68], [-5.0, 0.45, 0.7, 0.12, 0.68], [-4.4, 0.38, 0.6, 0.12, 0.68], [-3.9, 0.26, 0.44, 0.12, 0.7]], one = [[-8.35, 0.03, 0.02, 0.02, 0.48], [-7.95, 0.27, 0.26, 0.1, 0.56], [-7.4, 0.42, 0.5, 0.12, 0.62], [-6.6, 0.48, 0.64, 0.12, 0.66], [-5.8, 0.45, 0.62, 0.12, 0.68], [-5.0, 0.36, 0.5, 0.12, 0.68], [-4.4, 0.26, 0.38, 0.12, 0.68]];
+  a.cockpit(iaf ? two : one, iaf ? [[1.04, -6.55], [1.12, -5.2]] : [[1.04, -6.5]], { bows: iaf ? [[0.23, 0.06], [0.56, 0.05], [0.87, 0.05]] : [[0.25, 0.06], [0.8, 0.05]], deck: iaf ? -4.6 : -5.3 });
+  b.geo(new THREE.SphereGeometry(0.13, 18, 12), FN.glass, [0.14, 0.52, -8.42]); b.geo(new THREE.CylinderGeometry(0.13, 0.15, 0.16, 18), FN.greyD, [0.14, 0.42, -8.4]);
+  b.tube([-0.42, 0.35, -8.0], [-0.52, 0.52, -8.45], 0.06, 0.05, FN.grey); b.tube([-0.52, 0.52, -8.45], [-0.55, 0.55, -9.3], 0.045, 0.035, FN.grey); b.tube([0, -0.44, -11.95], [0, -0.44, -11.1], 0.012, 0.028, FN.grey, 10); a.nav(7.36, -0.02, 3.6, 0.06); a.glow([4, 4, 4], [0, 0.02, 10.95], 0.05); return a.finish(mats);
 }
-export function rafale(loadout) {
-  decals(); const g = new THREE.Group(), u = g.userData;
-  add(g, loft([[-7.95, 0.03, 0.03, -0.12], [-7.6, 0.17, 0.17, -0.1], [-7.0, 0.32, 0.32, -0.05], [-6.35, 0.44, 0.45, 0]]), M.radome);
-  add(g, loft([[-6.35, 0.44, 0.45, 0], [-5.6, 0.56, 0.6, 0.05], [-4.6, 0.68, 0.74, 0.1], [-3.4, 0.82, 0.84, 0.12], [-2.2, 1.0, 0.86, 0.1, 0.85], [-0.5, 1.2, 0.84, 0.06, 0.8], [1.8, 1.28, 0.8, 0.02, 0.78], [4.0, 1.25, 0.72, 0, 0.78], [5.6, 1.15, 0.62, 0, 0.8], [6.35, 1.05, 0.55, 0, 0.85]], 36), M.rTop);
-  add(g, loft([[-3.3, 0.3, 0.2, 0.85], [-2.2, 0.42, 0.34, 0.78], [0.5, 0.46, 0.34, 0.66], [3.2, 0.34, 0.25, 0.62], [5.4, 0.12, 0.12, 0.6]]), M.rTop);                 // spine
-  both(s => {
-    add(g, loft([[-3.25, 0.4, 0.42, -0.42, 0.75], [-2.4, 0.48, 0.5, -0.42, 0.72], [-0.8, 0.52, 0.52, -0.38, 0.72], [1.5, 0.45, 0.4, -0.36, 0.8], [3.2, 0.15, 0.15, -0.3]], 24, s * 0.86), M.rTop);  // intake trunk
-    add(g, new THREE.CircleGeometry(0.4, 24).scale(0.93, 0.98, 1), M.hole, [s * 0.86, -0.42, -3.27]);
-    add(g, panel([s * 1.05, -0.02, -2.5, -1.2], [s * 1.55, -0.04, -0.9, 4.9], 0.02), M.rTop);                                                                            // apex
-    add(g, panel([s * 1.0, -0.02, -1.75, 5.15], [s * 5.25, -0.12, 3.55, 5.0], 0.045), M.rTop);
-    add(g, cyl(0.06, 0.06, 3.0), M.greyD, [s * 5.32, -0.12, 3.6]);
-    const ev = new THREE.Group(); ev.position.set(0, -0.05, 5.0); add(ev, panel([s * 1.25, 0, 0.12, 0.85], [s * 5.0, -0.06, 0.02, 0.45], 0.05), M.greyD); g.add(ev); (u.elevons ??= []).push({ m: ev, s });
-    const cn = new THREE.Group(); cn.position.set(s * 0.8, 0.5, -2.9); add(cn, panel([0, 0, -0.85, 0.95], [s * 1.75, 0.05, 0.75, 1.3], 0.045), M.rTop); g.add(cn); (u.canards ??= []).push(cn);
-    add(g, cyl(0.46, 0.4, 0.9, 24), M.metal, [s * 0.52, 0, 6.75]); add(g, cyl(0.36, 0.34, 0.5, 24), M.hole, [s * 0.52, 0, 6.98]);
-    const f = flame(5.2, 0.35); f.position.set(s * 0.52, 0, 7.1); g.add(f); (u.flames ??= []).push(f);
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 3.3, 0.06, 3.4); g.add(r); const r2 = r.clone(); r2.position.y = -0.2; g.add(r2);
-    const ra = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7).rotateY(s * Math.PI / 2), roundelM); ra.position.set(s * 1.37, -0.32, -1.3); g.add(ra);
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.48).rotateY(s * Math.PI / 2), flashM); fl.position.set(s * 0.1, 2.75, 5.35); g.add(fl);
-    for (const [x, z] of [[2.55, 2.4], [3.75, 3.2]]) add(g, new THREE.BoxGeometry(0.09, 0.34, 1.7), M.greyD, [s * x, -0.26, z]);
-  });
-  add(g, panel([0, 0.62, 2.6, 6.0], [0, 3.95, 5.35, 6.75], 0.05), M.rTop); add(g, new THREE.CapsuleGeometry(0.09, 1.1, 4, 10).rotateX(Math.PI / 2), M.greyD, [0, 3.98, 6.2]);
-  const can = add(g, loft([[-6.1, 0.05, 0.03, 0.46], [-5.7, 0.27, 0.3, 0.52], [-5.0, 0.4, 0.55, 0.58], [-4.2, 0.43, 0.62, 0.6], [-3.4, 0.36, 0.48, 0.62], [-2.7, 0.16, 0.22, 0.72]], 24), M.glass); u.canopy = can;
-  add(g, new THREE.TorusGeometry(0.47, 0.025, 6, 24, Math.PI).scale(0.88, 1.2, 1), M.greyD, [0, 0.6, -5.15]);
-  const probe = add(g, cyl(0.045, 0.06, 1.7), M.greyD, [0.42, 0.72, -6.15]); probe.rotation.x = 0.12;
-  // stations: name -> meshes, removed as stores are released
-  u.stations = {}; const st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
-  const n = loadout?.weapons ?? { bvr: 4, wvr: 2 };
-  if (n.bvr >= 2) both(s => st('meteor', s * 0.95, -1.0, 2.6)); if (n.bvr >= 4) both(s => st('meteor', s * 3.75, -0.52, 3.0));
-  both(s => st('mica', s * 5.4, -0.24, 3.4)); if (n.wvr >= 4) both(s => st('mica', s * 3.75, -0.52, 3.0));
-  u.tanks = []; const tk = (x, y, z) => { const t = new THREE.Group(); add(t, loft([[-2.7, 0.02, 0.02], [-2.0, 0.2, 0.2], [-1.0, 0.3, 0.3], [1.0, 0.3, 0.3], [2.1, 0.17, 0.17], [2.7, 0.03, 0.03]], 18), M.rTop); t.position.set(x, y, z); g.add(t); u.tanks.push(t); };
-  if (loadout?.tanks === 1) tk(0, -1.18, 0.6); if (loadout?.tanks === 2) both(s => tk(s * 2.55, -0.74, 2.0));
-  u.gear = [gearLeg([0, -2.35, -5.0], 0.27, true, 1.75), gearLeg([1.7, -2.35, 0.9], 0.38, false, 1.8), gearLeg([-1.7, -2.35, 0.9], 0.38, false, 1.8)]; u.gear.forEach(x => g.add(x));
-  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.5, -5.1); g.add(u.light);
-  both(s => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 5.3, -0.12, 2.1); g.add(l); });
-  return g;
+/** `iaf` builds the player's Su-30MKI: two seats, canards, gear, markings and its own stores. */
+export function flanker(iaf = false, lo, plaaf = false) {
+  const key = iaf ? 'su30' : plaaf ? 'j11' : 'flanker', make = () => flankerAir(iaf, plaaf), g = assemble(key, make);
+  if (!iaf) return hang(g, [...pair('r77', 3.6, -0.5, 2.6), ...pair('r73', 5.2, -0.5, 2.9)]); const n = lo?.weapons ?? { bvr: 4, wvr: 2 };
+  return fit(g, key, make, L.su30, { stores: [...pair('astra', 3.6, -0.5, 2.6), ...(n.bvr >= 4 ? pair('astra', 1.5, -1.75, 1.0) : []), ...pair('r73', 5.2, -0.45, 3.4), ...(n.wvr >= 4 ? pair('r73', 7.35, -0.1, 4.2) : [])], tanks: lo?.tanks ? [[0, -1.15, 2.0]] : [], tankSize: [2.6, 0.33], gear: [[0, -2.55, -6.6], [2.25, -2.55, 1.2]], wheel: [0.33, 0.47], len: [2.0, 1.95], light: [0, -1.2, -6.9] });
 }
-/** Flanker family. `iaf` builds the player's Su-30MKI: IAF grey, canards, gear, markings and its own stores. */
-export function flanker(iaf = false, loadout, plaaf = false) {
-  if (iaf) decals(); const g = new THREE.Group(), u = g.userData, sk = iaf ? M.suTop : plaaf ? M.j11 : M.fTop;
-  add(g, loft([[-11.2, 0.03, 0.03, -0.3], [-10.3, 0.35, 0.33, -0.22], [-9, 0.6, 0.6, -0.08]]), iaf ? M.radome : M.white);
-  add(g, loft([[-9, 0.6, 0.6, -0.08], [-7.5, 0.74, 0.86, 0.1], [-6, 0.82, 0.96, 0.18], [-4, 1.0, 0.85, 0.15], [-1, 1.7, 0.6, 0.12, 0.9], [3, 1.9, 0.45, 0.05, 0.9], [7, 1.2, 0.3, 0, 0.9], [9.6, 0.3, 0.25, 0], [10.8, 0.1, 0.1, 0]], 30), sk);
-  const can = add(g, loft([[-8.2, 0.05, 0.05, 0.75], [-7.4, 0.42, 0.5, 0.75], [-6.3, 0.48, 0.62, 0.8], [-5, 0.36, 0.42, 0.85], [-3.6, 0.14, 0.16, 0.9]], 20), iaf ? CLEAR : M.glass);
-  if (iaf) { can.castShadow = false; can.renderOrder = 4; u.canopy = can; pilot(g, 0, 1.0, -6.55); pilot(g, 0, 1.12, -5.2); }        // two seats
-  u.stations = {}; const n = loadout?.weapons ?? { bvr: 4, wvr: 2 }, st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
+const hang = (g, list) => { for (const [k, x, y, z] of list) { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); } return g; };
+
+function mirageAir() {
+  const a = new Air(), b = a.b, S = sootAft(4.2, 6, 0.7);
+  loft(b, [[-8.15, 0.006, 0.006, 0.006, -0.06], [-7.5, 0.022, 0.022, 0.022, -0.05]], FN.white, { seg: 10, n: 4 });
+  body(b, { k: 0.2, zones: [[-5.5, FN.radome], [9, S]], prims: [
+    [[-7.6, 0.02, 0.02, 0.02, -0.05], [-7.3, 0.12, 0.12, 0.12, -0.05], [-6.8, 0.25, 0.25, 0.25, -0.04], [-6.2, 0.37, 0.38, 0.38, -0.02], [-5.4, 0.49, 0.5, 0.5, 0], [-4.4, 0.57, 0.58, 0.58, 0.02], [-3.2, 0.62, 0.62, 0.62, 0.02], [-2, 0.68, 0.64, 0.65, 0, 1, 0.95], [0, 0.74, 0.62, 0.68, -0.02, 1, 0.9], [2.5, 0.74, 0.6, 0.65, 0], [4.6, 0.64, 0.57, 0.58, 0], [5.9, 0.54, 0.52, 0.52, 0]],
+    [[-3.2, 0.1, 0.1, 0.3, 0.52], [-2.7, 0.3, 0.42, 0.4, 0.5], [-2.1, 0.34, 0.5, 0.4, 0.5], [-1, 0.34, 0.46, 0.4, 0.45], [1.2, 0.3, 0.38, 0.4, 0.4], [3.5, 0.22, 0.28, 0.3, 0.36], [5.9, 0.12, 0.14, 0.2, 0.32]],
+    [[-2.1, 0.08, 0.12, 0.12, -0.05, 1, 1, 0.7], [-1.6, 0.26, 0.4, 0.42, -0.05, 0.9, 0.9, 0.72], [-0.4, 0.31, 0.46, 0.46, -0.06, 0.95, 0.95, 0.7], [1.2, 0.26, 0.38, 0.38, -0.06, 1, 1, 0.66], [3, 0.12, 0.2, 0.2, -0.04, 1, 1, 0.6], [4.2, 0.04, 0.05, 0.05, 0, 1, 1, 0.5]],
+    [[-1.7, 0.6, 0.03, 0.03, -0.12], [-0.6, 0.95, 0.09, 0.09, -0.12], [1, 1.1, 0.14, 0.13, -0.12], [3.4, 1.1, 0.12, 0.11, -0.12], [5.2, 0.92, 0.04, 0.04, -0.12]]] });
   both(s => {
-    add(g, loft([[-2.6, 0.62, 0.72, -0.85, 0.6], [0, 0.72, 0.75, -0.75, 0.7], [4, 0.74, 0.72, -0.5, 0.95], [8.2, 0.62, 0.62, -0.25]], 22, s * 1.5), sk); add(g, new THREE.PlaneGeometry(1.15, 1.3), M.hole, [s * 1.5, -0.85, -2.62]);
-    add(g, cyl(0.6, 0.5, 1.2, 22), M.metal, [s * 1.5, -0.25, 8.7]); add(g, cyl(0.47, 0.44, 0.6, 22), M.hole, [s * 1.5, -0.25, 9.06]);
-    add(g, panel([s * 0.7, 0.15, -6.0, 2], [s * 2.3, 0.05, -1.4, 5.2], 0.02), sk); add(g, panel([s * 2.1, 0.05, -1.6, 5.3], [s * 7.35, 0, 3.3, 5.6], 0.045), sk);
-    add(g, panel([s * 2.2, -0.1, 7.0, 10.2], [s * 4.9, -0.15, 9.6, 11.1], 0.04), sk); add(g, panel([s * 2.15, 0.1, 5.2, 8.8], [s * 2.35, 4.1, 8.3, 10.3], 0.04), sk);
-    const f = flame(6, 0.46); f.position.set(s * 1.5, -0.25, 9.2); g.add(f); (u.flames ??= []).push(f);
-    if (!iaf) { for (const x of [3.6, 5.2]) { const m = missileMesh('r77'); m.position.set(s * x, -0.5, 2.6); g.add(m); } if (plaaf) { const mk = marks(); decal(g, mk.plaaf, 2.4, 1.2, [s * 5.0, 0.07, 3.8], s, true); decal(g, mk.plaaf, 2.4, 1.2, [s * 5.0, -0.12, 3.8], s, true); const f = decal(g, mk.star, 1.1, 1.1, [s * 2.25 + s * 0.06, 2.6, 9.0], s); } return; }
-    add(g, panel([s * 0.9, 0.35, -8.3, -6.9], [s * 2.6, 0.32, -7.2, -6.6], 0.04), sk);                                                  // canards
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 1.3).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 5.2, 0.08, 3.6); g.add(r); const r2 = r.clone(); r2.position.y = -0.12; g.add(r2);
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 0.55).rotateY(Math.PI / 2), s > 0 ? flashM : flashL); fl.position.set(s * 2.25 + 0.04 * s, 3.0, 9.0); g.add(fl);
-    const ra = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.75).rotateY(s * Math.PI / 2), roundelM); ra.position.set(s * 1.0, 0.1, -4.2); g.add(ra);
-    const l = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 7.35, 0, 4.4); g.add(l);
+    intake(b, [[-2.75, 0.27, 0.46, 0.46, -0.05, 0.95, 0.95, 0.76], [-1.9, 0.31, 0.49, 0.49, -0.05, 0.95, 0.95, 0.74], [-0.5, 0.29, 0.45, 0.45, -0.06, 1, 1, 0.7], [0.6, 0.1, 0.2, 0.2, -0.06, 1, 1, 0.68]], LIV, { s, rake: [0.25, 0] });
+    b.geo(new THREE.ConeGeometry(0.27, 0.95, 28, 6).rotateX(-Math.PI / 2), LIV, [s * 0.68, -0.05, -2.72], [0, 0, 0], [0.72, 1.12, 1]);                                      // half-cone "souris"
+    const st = [[0.6, -0.1, -2.1, 5.75, 0.034], [1.1, -0.115, -1.2, 5.75, 0.036], [4.5, -0.2, 4.1, 5.45, 0.036]], hinge = [[0.6, 5.12], [4.5, 5.02]];
+    a.wing(s, st, { hinge, part: 'fwd', slat: 0.08, breaks: [1.4, 3.0, 4.4] }); a.moving('elevons', s, [2.6, -0.155, 5.07], [3.9, -0.1, -0.1], [[0.9, -0.108, -1.55, 5.75, 0.035], [1.1, -0.115, -1.2, 5.75, 0.036], [4.42, -0.198, 3.98, 5.46, 0.036]], { hinge, part: 'aft', breaks: [0.95, 2.6, 4.4] });
+    a.wing(s, [[0.55, 0.3, -2.6, -1.35, 0.03], [1.15, 0.42, -1.95, -1.35, 0.03]], { sub: 1 });                                                                               // intake strakes
+    for (const [x, z, l, y] of [[1.25, 0.9, 1.7, -0.6], [2.4, 2.4, 1.6, -0.4], [3.5, 3.7, 1.2, -0.33]]) { a.pylon(s, x, -0.14, y + 0.03, z, l); a.rail(s, x, y, z - 0.1, l * 0.8); }
+    a.decal('roundel', 1, 1, [s * 3.0, 3.75], 0.95, 0.95); a.decal('roundel', 1, -1, [s * 2.95, 3.75], 0.9, 0.9); a.decal('roundel', 0, s, [-3.35, 0.0], 0.44, 0.44); a.decal('danger', 0, s, [-3.9, 0.3], 0.19, 0.19); a.decal('arrow', 0, s, [-4.7, -0.08], 0.34, 0.085); a.decal('iafe', 0, s, [-0.6, -0.06], 1.1, 0.14); a.decal('stencil', 0, s, [1.6, -0.1], 0.7, 0.29); a.decal('stencil', 1, 1, [s * 1.8, 2.4], 0.8, 0.33);
   });
-  if (!iaf) return g;
-  both(s => st('astra', s * 3.6, -0.5, 2.6)); if (n.bvr >= 4) both(s => st('astra', s * 1.5, -1.75, 1.0));
-  both(s => st('r73', s * 5.2, -0.45, 3.4)); if (n.wvr >= 4) both(s => st('r73', s * 7.35, -0.1, 4.2));
-  u.tanks = []; if (loadout?.tanks) { const t = new THREE.Group(); add(t, loft([[-2.6, 0.02, 0.02], [-1.9, 0.22, 0.22], [-1, 0.32, 0.32], [1, 0.32, 0.32], [2, 0.18, 0.18], [2.6, 0.03, 0.03]], 18), sk); t.position.set(0, -1.15, 2.0); g.add(t); u.tanks.push(t); }
-  u.gear = [gearLeg([0, -2.55, -6.6], 0.33, true, 2.0), gearLeg([2.25, -2.55, 1.2], 0.47, false, 1.95), gearLeg([-2.25, -2.55, 1.2], 0.47, false, 1.95)]; u.gear.forEach(x => g.add(x));
-  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.2, -6.9); g.add(u.light);
-  const probe = add(g, cyl(0.05, 0.07, 1.6), M.greyD, [-0.55, 0.75, -8.4]); probe.rotation.x = 0.1;
-  return g;
+  a.fin([[0, 0.5, 1.1, 5.65, 0.045], [0, 0.95, 2.25, 5.75, 0.045], [0, 2.75, 4.7, 6.05, 0.04], [0, 3.2, 5.35, 6.08, 0.035]], { flap: 0.76, breaks: [0.95, 2.65], tip: 0.02 }); both(s => { a.decal('flash', 0, s, [4.55, 1.8], 0.66, 0.42, { flip: s > 0 }); a.decal('KF 119', 0, s, [4.9, 2.3], 0.8, 0.2); });
+  b.geo(new THREE.CapsuleGeometry(0.06, 0.6, 4, 12).rotateX(Math.PI / 2), FN.radomeL, [0, 2.5, 6.05]); b.geo(new THREE.CapsuleGeometry(0.12, 1.0, 4, 12).rotateX(Math.PI / 2), LIV, [0, 0.52, 5.7]);
+  a.nozzle(0, 0, [[5.8, 0.535], [6.1, 0.53], [6.5, 0.485], [6.78, 0.43]], { petals: 18 }); a.flames = [[0, 0, 6.5, 5.6, 0.39]];
+  a.cockpit([[-5.45, 0.03, 0.02, 0.02, 0.36], [-5.05, 0.24, 0.25, 0.1, 0.43], [-4.6, 0.35, 0.46, 0.12, 0.48], [-4.0, 0.4, 0.61, 0.12, 0.51], [-3.4, 0.385, 0.6, 0.12, 0.52], [-2.9, 0.33, 0.5, 0.12, 0.53], [-2.5, 0.26, 0.4, 0.12, 0.54]], [[0.9, -4.3]], { bows: [[0.27, 0.055], [0.62, 0.045], [0.87, 0.05]] });
+  paintPatch(b, 1, 1, (u, v) => [(u * 2 - 1) * (0.12 + 0.16 * v), -6.1 + v * 0.95], FN.anti, { nu: 8, nv: 8 });
+  b.tube([0.26, 0.42, -4.9], [0.3, 0.55, -5.3], 0.05, 0.04, FN.grey); b.tube([0.3, 0.55, -5.3], [0.32, 0.6, -6.4], 0.036, 0.028, FN.grey); b.geo(new THREE.CylinderGeometry(0.02, 0.042, 0.13, 12).rotateX(-Math.PI / 2), FN.metal, [0.32, 0.605, -6.46]); a.nav(4.5, -0.2, 4.6); return a.finish(L.mirage);
 }
 /** Mirage 2000: tailless delta, half-cone side intakes, single engine. */
-export function mirage(loadout) {
-  decals(); const g = new THREE.Group(), u = g.userData, sk = M.mTop;
-  add(g, loft([[-7.6, 0.03, 0.03, -0.05], [-7.0, 0.22, 0.22, -0.03], [-6.2, 0.4, 0.42, 0], [-5.4, 0.5, 0.55, 0.02]]), M.radome);
-  add(g, loft([[-5.4, 0.5, 0.55, 0.02], [-4.4, 0.56, 0.62, 0.05], [-3.2, 0.6, 0.68, 0.05], [-2.0, 0.8, 0.72, 0, 0.9], [0, 0.92, 0.72, -0.02, 0.88], [2.5, 0.88, 0.68, 0, 0.9], [4.6, 0.7, 0.6, 0], [5.9, 0.55, 0.52, 0]], 36), sk);
-  add(g, loft([[-2.6, 0.2, 0.3, 0.7], [-1.4, 0.34, 0.4, 0.62], [1, 0.3, 0.32, 0.55], [3.5, 0.18, 0.2, 0.5], [5.2, 0.08, 0.08, 0.45]]), sk);
-  u.canards = []; u.stations = {}; const n = loadout?.weapons ?? { bvr: 4, wvr: 2 }, st = (k, x, y, z) => { const m = missileMesh(k); m.position.set(x, y, z); g.add(m); (u.stations[k] ??= []).push(m); };
-  both(s => {
-    add(g, loft([[-2.6, 0.22, 0.42, -0.05, 0.8], [-1.4, 0.32, 0.5, -0.05, 0.8], [0.5, 0.3, 0.45, -0.08, 0.85], [2, 0.12, 0.2, -0.05]], 22, s * 0.9), sk);
-    add(g, new THREE.PlaneGeometry(0.5, 0.85).rotateY(s * 0.25), M.hole, [s * 0.95, -0.05, -2.62]); add(g, new THREE.ConeGeometry(0.15, 0.55, 14).rotateX(-Math.PI / 2), M.greyD, [s * 0.98, -0.05, -2.85]);
-    add(g, panel([s * 0.75, -0.1, -1.8, 5.4], [s * 4.5, -0.2, 4.2, 5.1], 0.04), sk);
-    const ev = new THREE.Group(); ev.position.set(0, -0.12, 5.15); add(ev, panel([s * 0.9, 0, 0, 0.55], [s * 4.3, -0.05, 0, 0.45], 0.05), sk); g.add(ev); (u.elevons ??= []).push({ m: ev, s });
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95).rotateX(-Math.PI / 2), roundelM); r.position.set(s * 3.0, -0.05, 3.6); g.add(r); const r2 = r.clone(); r2.position.y = -0.26; g.add(r2);
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(0.75, 0.45).rotateY(s * Math.PI / 2), s > 0 ? flashM : flashL); fl.position.set(s * 0.08, 2.1, 5.2); g.add(fl);
-    stencils(g, s, 0.62, 0.0, -3.6);
-    const l = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * 4.5, -0.2, 4.6); g.add(l);
-  });
-  add(g, panel([0, 0.6, 1.8, 5.6], [0, 3.2, 4.9, 5.9], 0.05), sk);
-  add(g, cyl(0.52, 0.44, 0.9, 28), M.metal, [0, 0, 6.3]); add(g, new THREE.CircleGeometry(0.44, 24), M.hole, [0, 0, 6.33]);
-  const f = flame(5, 0.4); f.position.set(0, 0, 6.6); g.add(f); u.flames = [f];
-  pilot(g, 0, 0.86, -4.3);
-  const can = add(g, loft([[-5.2, 0.03, 0.02, 0.4], [-4.8, 0.24, 0.24, 0.48], [-4.3, 0.36, 0.46, 0.54], [-3.6, 0.4, 0.58, 0.58], [-3.0, 0.36, 0.52, 0.6], [-2.4, 0.22, 0.32, 0.7], [-2.0, 0.08, 0.12, 0.8]], 28), CLEAR); can.castShadow = false; can.renderOrder = 4; u.canopy = can;
-  const probe = add(g, cyl(0.04, 0.05, 1.2), M.greyD, [0.3, 0.55, -5.6]); probe.rotation.x = 0.12;
-  both(s => st('micaem', s * 1.25, -0.8, 0.8)); if (n.bvr >= 4) both(s => st('micaem', s * 2.4, -0.48, 2.3));
-  both(s => st('mica', s * 3.5, -0.42, 3.6)); if (n.wvr >= 4) both(s => st('mica', s * 0.55, -0.95, 2.9));
-  u.tanks = []; const tk = (x, y, z) => { const t = new THREE.Group(); add(t, loft([[-2.4, 0.02, 0.02], [-1.8, 0.18, 0.18], [-0.9, 0.27, 0.27], [0.9, 0.27, 0.27], [1.9, 0.15, 0.15], [2.3, 0.03, 0.03]], 18), sk); t.position.set(x, y, z); g.add(t); u.tanks.push(t); };
-  if (loadout?.tanks === 1) tk(0, -1.15, 0.8); if (loadout?.tanks === 2) both(s => tk(s * 2.0, -0.75, 1.6));
-  u.gear = [gearLeg([0, -2.2, -4.7], 0.26, true, 1.6), gearLeg([1.6, -2.2, 0.7], 0.36, false, 1.6), gearLeg([-1.6, -2.2, 0.7], 0.36, false, 1.6)]; u.gear.forEach(x => g.add(x));
-  u.light = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff })); u.light.position.set(0, -1.2, -4.9); g.add(u.light);
-  return g;
+export function mirage(lo) {
+  const g = assemble('mirage', mirageAir), n = lo?.weapons ?? { bvr: 4, wvr: 2 };
+  return fit(g, 'mirage', mirageAir, L.mirage, { stores: [...pair('micaem', 1.25, -0.8, 0.8), ...(n.bvr >= 4 ? pair('micaem', 2.4, -0.48, 2.3) : []), ...pair('mica', 3.5, -0.42, 3.6), ...(n.wvr >= 4 ? pair('mica', 0.55, -0.95, 2.9) : [])], tanks: lo?.tanks === 1 ? [[0, -1.15, 0.8]] : lo?.tanks === 2 ? [[2.0, -0.75, 1.6], [-2.0, -0.75, 1.6]] : [], tankSize: [2.35, 0.28], gear: [[0, -2.2, -4.7], [1.6, -2.2, 0.7]], wheel: [0.26, 0.36], len: [1.6, 1.6], light: [0, -1.2, -4.9] });
 }
-/** Netra AEW&C; without the dorsal radar it doubles as the VVIP transport. */
-export function netra(radar = true, roundel = null) {
-  decals(); const g = new THREE.Group();
-  add(g, loft([[-14.6, 0.05, 0.05, -0.4], [-13.8, 0.55, 0.5, -0.3], [-12.4, 1.0, 1.0, -0.05], [-10.8, 1.14, 1.16, 0], [6, 1.14, 1.16, 0], [10, 0.8, 0.85, 0.25], [13.6, 0.2, 0.3, 0.7]], 28), M.white);
-  add(g, new THREE.BoxGeometry(1.7, 0.4, 0.5), M.glass, [0, 0.42, -12.9]);
-  if (radar) { add(g, new THREE.BoxGeometry(0.42, 0.75, 8.4), M.white, [0, 2.1, -1.4]); for (const z of [-4.6, -1.4, 1.8]) add(g, new THREE.BoxGeometry(0.16, 0.9, 0.7), M.white, [0, 1.4, z]); }
-  else both(s => { add(g, new THREE.PlaneGeometry(22, 0.32).rotateY(s * Math.PI / 2), M.vipBlue, [s * 1.17, 0.05, -2]); for (let i = 0; i < 9; i++) add(g, new THREE.CircleGeometry(0.13, 10).rotateY(s * Math.PI / 2), M.dark, [s * 1.16, 0.45, -9.5 + i * 1.6]); });
+
+/** F-16 Block 52, PAF: chin intake, bubble canopy, blended wing, single fin. */
+function f16Air() {
+  const a = new Air(), b = a.b, S = sootAft(5, 7, 0.7);
+  body(b, { k: 0.24, zones: [[-6.45, FN.radome], [9, S]], prims: [
+    [[-7.9, 0.015, 0.015, 0.015, -0.08], [-7.6, 0.12, 0.12, 0.12, -0.08], [-7.1, 0.26, 0.26, 0.26, -0.06], [-6.4, 0.4, 0.41, 0.41, -0.03], [-5.4, 0.5, 0.52, 0.5, 0], [-4.2, 0.54, 0.56, 0.54, 0.02], [-2.8, 0.58, 0.54, 0.56, 0.02], [-1, 0.64, 0.52, 0.6, 0], [2, 0.68, 0.5, 0.6, 0], [4.6, 0.62, 0.5, 0.56, 0], [6.9, 0.52, 0.5, 0.52, 0]],
+    [[-3.2, 0.1, 0.08, 0.3, 0.44], [-2.4, 0.3, 0.36, 0.3, 0.44], [-1, 0.34, 0.42, 0.3, 0.4], [2, 0.28, 0.34, 0.3, 0.36], [5, 0.2, 0.24, 0.3, 0.32], [6.9, 0.14, 0.16, 0.2, 0.3]],
+    [[-3, 0.12, 0.2, 0.12, -0.6], [-2.5, 0.42, 0.3, 0.42, -0.6, 0.8], [-1, 0.5, 0.4, 0.5, -0.52, 0.8], [1.5, 0.5, 0.4, 0.42, -0.4, 0.9], [4, 0.36, 0.3, 0.32, -0.24], [6.4, 0.2, 0.2, 0.2, -0.1]],
+    [[-4.4, 0.4, 0.03, 0.03, 0.1], [-3, 0.68, 0.07, 0.07, 0.08], [-1.4, 1.0, 0.17, 0.13, 0.04], [1, 1.2, 0.24, 0.16, 0], [3.2, 1.2, 0.2, 0.14, 0], [5, 1.05, 0.12, 0.12, 0], [6.6, 0.9, 0.08, 0.08, 0]]] });
+  intake(b, [[-3.7, 0.46, 0.24, 0.42, -0.72, 0.6, 0.95], [-2.6, 0.48, 0.3, 0.42, -0.68, 0.7, 0.95], [-1, 0.48, 0.34, 0.42, -0.58, 0.8, 1], [1, 0.2, 0.2, 0.2, -0.5]], LIV, { rake: [0, -0.35] }); b.geo(new THREE.BoxGeometry(0.7, 0.03, 0.8), LIV, [0, -0.47, -3.5]);
   both(s => {
-    add(g, panel([s * 0.9, -0.8, -2.6, 1.9], [s * 9.8, -0.1, 1.6, 2.9], 0.08), M.white); add(g, loft([[4.8, 0.5, 0.5, 0.45], [5.6, 0.68, 0.68, 0.45], [8, 0.62, 0.62, 0.45], [9.2, 0.4, 0.4, 0.45]], 20, s * 2.0), M.white); add(g, new THREE.CircleGeometry(0.55, 20), M.hole, [s * 2, 0.45, 4.95]);
-    add(g, new THREE.BoxGeometry(1.2, 0.15, 1.6), M.white, [s * 1.3, 0.45, 7]); add(g, panel([0, 4.5, 11.6, 13.8], [s * 3.8, 4.5, 13.2, 14.3], 0.07), M.white);
-    const r = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4).rotateY(s * Math.PI / 2), roundel ?? roundelM); r.position.set(s * 1.17, 0.1, 3.4); g.add(r);
-    add(g, new THREE.PlaneGeometry(14, 0.16).rotateY(s * Math.PI / 2), M.dark, [s * 1.165, 0.35, -2.5]);
+    a.wing(s, [[0.4, 0.1, -4.7, 2, 0.01], [0.66, 0.08, -3.4, 2, 0.012], [0.95, 0.04, -1.9, 2.5, 0.018], [1.25, 0, -0.9, 3, 0.03]], { sub: 2 }); a.wing(s, [[1.0, 0, -1.35, 3.5, 0.04], [1.3, 0, -1.05, 3.5, 0.04], [4.75, 0, 2.5, 3.62, 0.04]], { slat: 0.13, flap: 0.78, breaks: [1.35, 3.6], tip: 0.03 });
+    a.moving('stabs', s, [1.0, -0.06, 6.1], [1, 0, 0], [[0.85, -0.05, 5.0, 7.0, 0.04], [1.1, -0.06, 5.2, 7.05, 0.04], [2.8, -0.14, 6.45, 7.3, 0.035]], {}); a.fin([[s * 0.42, -0.42, 4.6, 5.8, 0.04], [s * 0.72, -1.05, 5.2, 6.05, 0.04]], {}); a.rail(s, 4.82, 0, 2.7, 1.9); a.pylon(s, 3.3, 0, -0.28, 1.7, 1.7);
+    a.decal('paf', 1, 1, [s * 3.1, 2.0], 0.95, 0.95); a.decal('paf', 1, -1, [s * 3.1, 2.0], 0.95, 0.95); a.decal('paf', 0, s, [-0.8, -0.5], 0.5, 0.5); a.decal('stencil', 0, s, [1.5, -0.4], 0.8, 0.33);
   });
-  add(g, panel([0, 0.9, 8.8, 13.2], [0, 4.5, 11.8, 13.9], 0.08), M.white); return g;
+  a.fin([[0, 0.42, 2.2, 6.7, 0.05], [0, 0.85, 3.5, 6.6, 0.045], [0, 3.35, 5.55, 6.85, 0.04], [0, 3.5, 5.85, 6.88, 0.035]], { flap: 0.75, breaks: [1.0, 3.0] }); both(s => { a.decal('pafFlag', 0, s, [5.6, 2.1], 0.85, 0.57, { flip: s < 0 }); a.decal('19-263', 0, s, [5.75, 2.75], 0.7, 0.17); }); b.geo(new THREE.CapsuleGeometry(0.16, 0.8, 4, 12).rotateX(Math.PI / 2), LIV, [0, 0.62, 6.6]);
+  a.nozzle(0, 0, [[6.8, 0.52], [7.1, 0.52], [7.5, 0.47], [7.8, 0.42]], { petals: 15 }); a.flames = [[0, 0, 7.55, 5.6, 0.39]];
+  a.cockpit([[-6.0, 0.03, 0.02, 0.02, 0.32], [-5.6, 0.27, 0.3, 0.1, 0.38], [-5.1, 0.37, 0.52, 0.12, 0.42], [-4.4, 0.42, 0.66, 0.12, 0.45], [-3.7, 0.41, 0.63, 0.12, 0.46], [-3.0, 0.34, 0.5, 0.12, 0.47], [-2.4, 0.22, 0.32, 0.12, 0.48]], [[0.82, -4.3]], { gold: true, bows: [[0.68, 0.055]] }); a.nav(4.85, 0, 2.2); return a.finish(L.f16);
 }
-// ---------------------------------------------------------------------------------------------------------------
-// Opposing aircraft (PAF, PLAAF) and the VVIP Boeing 777, with national markings drawn on canvas.
+export const f16 = () => hang(assemble('f16', f16Air), [...pair('r73', 4.9, 0, 2.7), ...pair('r77', 3.3, -0.4, 1.6)]);
+
+/** JF-17 Thunder, PAF: bumped side intakes, long LERX, swept fin. */
+function jf17Air() {
+  const a = new Air(), b = a.b, S = sootAft(4.6, 6.6, 0.7);
+  body(b, { k: 0.2, zones: [[-6.05, FN.radome], [9, S]], prims: [
+    [[-7.4, 0.015, 0.015, 0.015, -0.08], [-7.1, 0.12, 0.12, 0.12, -0.08], [-6.6, 0.26, 0.26, 0.26, -0.06], [-5.9, 0.4, 0.41, 0.41, -0.02], [-4.8, 0.51, 0.53, 0.52, 0.01], [-3.4, 0.57, 0.57, 0.57, 0.02], [-1.5, 0.66, 0.56, 0.6, 0, 1, 0.92], [1.5, 0.7, 0.54, 0.58, 0, 1, 0.92], [4.2, 0.6, 0.52, 0.53, 0], [6.5, 0.49, 0.48, 0.48, 0]],
+    [[-3, 0.1, 0.08, 0.3, 0.48], [-2.4, 0.3, 0.4, 0.3, 0.46], [-1, 0.33, 0.42, 0.3, 0.42], [2, 0.28, 0.34, 0.3, 0.38], [6.5, 0.12, 0.15, 0.2, 0.3]],
+    [[-2.3, 0.08, 0.12, 0.12, -0.1, 1, 1, 0.75], [-1.8, 0.24, 0.4, 0.4, -0.1, 0.85, 0.85, 0.74], [0.4, 0.28, 0.42, 0.42, -0.1, 0.9, 0.9, 0.68], [2.4, 0.14, 0.2, 0.2, -0.06, 1, 1, 0.6], [4, 0.04, 0.05, 0.05, 0, 1, 1, 0.5]],
+    [[-3, 0.6, 0.03, 0.03, 0.02], [-1.4, 0.9, 0.08, 0.08, 0], [0.4, 1.1, 0.13, 0.12, -0.03], [2.6, 1.08, 0.1, 0.1, -0.04], [4.6, 0.8, 0.06, 0.06, -0.02], [6.2, 0.66, 0.05, 0.05, 0]]] });
+  both(s => {
+    intake(b, [[-3.0, 0.23, 0.42, 0.42, -0.1, 0.8, 0.8, 0.83], [-2.1, 0.28, 0.46, 0.46, -0.1, 0.8, 0.8, 0.8], [-0.4, 0.26, 0.42, 0.42, -0.1, 0.9, 0.9, 0.74], [0.6, 0.1, 0.2, 0.2, -0.1, 1, 1, 0.7]], LIV, { s, rake: [0.9, 0] }); b.geo(new THREE.SphereGeometry(0.2, 18, 12), LIV, [s * 0.58, -0.1, -2.95], [0, 0, 0], [0.9, 1.7, 2.4]);
+    a.wing(s, [[0.45, 0.08, -4.3, 2, 0.01], [0.72, 0.05, -2.8, 2, 0.014], [1.05, 0, -1.0, 2.5, 0.024], [1.15, -0.02, -0.65, 2.8, 0.034]], { sub: 2 }); a.wing(s, [[0.95, -0.03, -0.7, 2.95, 0.042], [4.55, -0.1, 2.05, 3.15, 0.04]], { slat: 0.12, flap: 0.77, breaks: [1.25, 3.0, 4.3], tip: 0.03 });
+    a.moving('stabs', s, [0.8, 0, 5.4], [1, 0, 0], [[0.6, 0, 4.4, 6.2, 0.04], [0.85, 0, 4.6, 6.25, 0.04], [2.55, -0.05, 5.85, 6.6, 0.035]], {}); a.fin([[s * 0.38, -0.38, 4.6, 5.8, 0.04], [s * 0.66, -0.98, 5.25, 6.05, 0.04]], {}); a.rail(s, 4.6, -0.08, 2.4, 1.6); a.pylon(s, 3.0, -0.06, -0.35, 1.5, 1.6);
+    a.decal('paf', 1, 1, [s * 2.9, 1.8], 0.85, 0.85); a.decal('paf', 1, -1, [s * 2.9, 1.8], 0.85, 0.85); a.decal('paf', 0, s, [-3.6, 0], 0.4, 0.4); a.decal('stencil', 0, s, [0.6, -0.2], 0.8, 0.33);
+  });
+  a.fin([[0, 0.45, 1.6, 6.1, 0.045], [0, 0.85, 2.9, 6.05, 0.045], [0, 3.25, 5.45, 6.55, 0.04]], { flap: 0.75, breaks: [1.0, 2.8] }); both(s => { a.decal('pafFlag', 0, s, [5.1, 1.95], 0.8, 0.53, { flip: s < 0 }); a.decal('19-263', 0, s, [5.35, 2.5], 0.6, 0.15); }); b.geo(new THREE.CapsuleGeometry(0.08, 0.6, 4, 12).rotateX(Math.PI / 2), FN.radomeL, [0, 3.18, 6.1]);
+  a.nozzle(0, 0, [[6.4, 0.485], [6.7, 0.48], [7.1, 0.44], [7.38, 0.39]], { petals: 14 }); a.flames = [[0, 0, 7.1, 5.4, 0.36]];
+  a.cockpit([[-5.7, 0.03, 0.02, 0.02, 0.34], [-5.3, 0.25, 0.26, 0.1, 0.4], [-4.8, 0.35, 0.46, 0.12, 0.44], [-4.2, 0.4, 0.59, 0.12, 0.47], [-3.5, 0.38, 0.56, 0.12, 0.48], [-2.9, 0.31, 0.45, 0.12, 0.49], [-2.5, 0.22, 0.32, 0.12, 0.5]], [[0.84, -4.2]], { bows: [[0.28, 0.05], [0.82, 0.05]] }); a.nav(4.6, -0.1, 2.1); return a.finish(L.paf);
+}
+export const jf17 = () => hang(assemble('jf17', jf17Air), [...pair('r73', 4.7, 0, 2.4), ...pair('r77', 3.0, -0.45, 1.4)]);
+
+/** J-10C, PLAAF: canard delta, ventral intake, tall fin. */
+function j10Air() {
+  const a = new Air(), b = a.b, S = sootAft(5.4, 7.4, 0.7);
+  body(b, { k: 0.22, zones: [[-7.1, FN.radome], [9, S]], prims: [
+    [[-8.6, 0.015, 0.015, 0.015, -0.06], [-8.3, 0.13, 0.13, 0.13, -0.06], [-7.7, 0.31, 0.31, 0.31, -0.04], [-6.9, 0.46, 0.47, 0.47, 0], [-5.5, 0.58, 0.6, 0.6, 0.02], [-3.8, 0.64, 0.64, 0.66, 0.02], [-1.5, 0.72, 0.63, 0.68, 0, 1, 0.9], [1.5, 0.76, 0.61, 0.66, 0, 1, 0.9], [4.5, 0.68, 0.58, 0.6, 0], [7.3, 0.53, 0.52, 0.52, 0]],
+    [[-3.7, 0.1, 0.08, 0.3, 0.54], [-3, 0.34, 0.44, 0.3, 0.52], [-1.5, 0.38, 0.48, 0.3, 0.48], [1.5, 0.32, 0.4, 0.3, 0.42], [5, 0.22, 0.27, 0.3, 0.36], [7.3, 0.14, 0.16, 0.2, 0.32]],
+    [[-2.8, 0.12, 0.2, 0.12, -0.75], [-2.2, 0.5, 0.36, 0.42, -0.72, 0.75], [0, 0.56, 0.44, 0.48, -0.62, 0.8], [2.4, 0.5, 0.4, 0.4, -0.42, 0.9], [5, 0.3, 0.3, 0.3, -0.2]],
+    [[-2.6, 0.6, 0.03, 0.03, -0.06], [-1.2, 0.98, 0.09, 0.09, -0.08], [1, 1.16, 0.14, 0.13, -0.1], [3.4, 1.16, 0.12, 0.12, -0.11], [5.2, 0.96, 0.04, 0.04, -0.1]]] });
+  intake(b, [[-3.5, 0.56, 0.3, 0.42, -0.9, 0.55, 0.75], [-2.4, 0.57, 0.36, 0.44, -0.86, 0.65, 0.8], [-0.6, 0.56, 0.4, 0.44, -0.74, 0.8, 0.9], [1.4, 0.2, 0.2, 0.2, -0.6]], LIV, { rake: [0, -0.35] }); b.geo(new THREE.SphereGeometry(0.3, 18, 12), LIV, [0, -0.6, -3.4], [0, 0, 0], [1.4, 0.75, 2.2]);
+  both(s => {
+    a.moving('canards', s, [0.75, 0.3, -4.2], [1, 0, 0], [[0.5, 0.29, -5.1, -3.5, 0.04], [0.85, 0.3, -4.8, -3.45, 0.04], [2.45, 0.32, -3.65, -3.1, 0.04]], {});
+    const st = [[0.6, -0.08, -2.7, 5.35, 0.034], [1.2, -0.1, -1.7, 5.35, 0.036], [4.85, -0.15, 3.9, 5.2, 0.036]], hinge = [[0.6, 4.72], [4.85, 4.75]]; a.wing(s, st, { hinge, part: 'fwd', slat: 0.09, breaks: [1.6, 3.2, 4.7] }); a.moving('elevons', s, [2.9, -0.125, 4.74], [4, -0.05, 0.03], [[0.95, -0.09, -2.1, 5.35, 0.035], [1.2, -0.1, -1.7, 5.35, 0.036], [4.78, -0.149, 3.8, 5.2, 0.036]], { hinge, part: 'aft', breaks: [1.0, 2.9, 4.7] });
+    a.fin([[s * 0.48, -0.45, 4.9, 6.5, 0.035], [s * 0.86, -1.2, 5.8, 6.7, 0.035]], {}); a.pylon(s, 4.3, -0.12, -0.32, 3.7, 1.2); a.pylon(s, 2.6, -0.12, -0.4, 2.1, 1.7);
+    a.decal('plaaf', 1, 1, [s * 3.1, 3.5], 1.7, 0.85); a.decal('plaaf', 1, -1, [s * 3.4, 3.7], 1.5, 0.75); a.decal('stencil', 0, s, [0.8, -0.5], 0.8, 0.33); a.decal('61276', 0, s, [-5.6, 0], 0.8, 0.2);
+  });
+  a.fin([[0, 0.5, 1.6, 6.7, 0.045], [0, 1.0, 3.0, 6.75, 0.045], [0, 3.8, 5.9, 7.2, 0.04], [0, 4.0, 6.25, 7.22, 0.035]], { flap: 0.76, breaks: [1.1, 3.3] }); both(s => a.decal('star', 0, s, [5.7, 2.3], 0.85, 0.85));
+  a.nozzle(0, 0, [[7.2, 0.53], [7.5, 0.53], [7.9, 0.48], [8.22, 0.43]], { petals: 16 }); a.flames = [[0, 0, 7.95, 5.8, 0.4]];
+  a.cockpit([[-6.6, 0.03, 0.02, 0.02, 0.42], [-6.15, 0.27, 0.29, 0.1, 0.48], [-5.6, 0.38, 0.52, 0.12, 0.52], [-4.9, 0.43, 0.65, 0.12, 0.54], [-4.2, 0.41, 0.62, 0.12, 0.55], [-3.6, 0.34, 0.5, 0.12, 0.56], [-3.2, 0.25, 0.38, 0.12, 0.57]], [[0.94, -5.0]], { bows: [[0.29, 0.055], [0.84, 0.05]] }); a.nav(4.88, -0.15, 4.4); return a.finish(L.j10);
+}
+export const j10 = () => hang(assemble('j10', j10Air), [...pair('r73', 4.3, -0.4, 3.6), ...pair('r77', 2.6, -0.5, 2.0)]);
+
+/** Wing Loong style armed drone: bulged sensor nose, long straight wing, V-tail and a pusher propeller. */
+function uavAir() {
+  const a = new Air(), b = a.b;
+  body(b, { k: 0.2, seg: 22, zones: [[9, LIV]], tailCap: true, prims: [[[-4.6, 0.03, 0.03, 0.03, 0], [-4.4, 0.24, 0.26, 0.24, 0.02], [-3.9, 0.42, 0.5, 0.4, 0.04], [-2.8, 0.52, 0.6, 0.48, 0.05], [-1, 0.5, 0.5, 0.46, 0.05], [1.5, 0.42, 0.4, 0.4, 0.06], [3.4, 0.32, 0.32, 0.3, 0.12], [4.2, 0.2, 0.2, 0.2, 0.15]], [[-1.3, 0.5, 0.04, 0.04, 0.2], [-0.8, 0.72, 0.1, 0.1, 0.2], [0.2, 0.72, 0.08, 0.08, 0.2], [0.6, 0.6, 0.03, 0.03, 0.2]]] });
+  both(s => { a.wing(s, [[0.3, 0.18, -1.0, 0.45, 0.13], [2.5, 0.22, -0.75, 0.4, 0.13], [8.5, 0.38, -0.3, 0.3, 0.12]], { flap: 0.74, breaks: [0.9, 4.5, 8.2] }); a.wing(s, [[0.12, 0.25, 2.9, 4.0, 0.08], [1.6, 1.4, 3.6, 4.25, 0.07]], { flap: 0.72, breaks: [0.4, 1.5], axis: 0 }); a.pylon(s, 3.2, 0.2, -0.08, -0.2, 0.8, 0.08); a.decal('paf', 1, 1, [s * 5, -0.1], 0.5, 0.5); });
+  b.geo(new THREE.SphereGeometry(0.24, 20, 14), FN.greyD, [0, -0.52, -3.4]); b.geo(new THREE.SphereGeometry(0.1, 12, 8), FN.amber, [0.05, -0.56, -3.58]); b.geo(new THREE.ConeGeometry(0.13, 0.35, 16).rotateX(Math.PI / 2), FN.greyD, [0, 0.15, 4.45]); loft(b, [[1.6, 0.12, 0.06, 0.06, 0.48], [1.9, 0.16, 0.14, 0.1, 0.5], [3.2, 0.12, 0.1, 0.1, 0.42]], LIV, { seg: 16 }); a.nav(8.52, 0.38, 0); return a.finish(L.paf);
+}
+export function uav() {
+  const g = assemble('uav', uavAir); for (const s of [1, -1]) { const m = missileMesh('r73'); m.scale.setScalar(0.6); m.position.set(s * 3.2, -0.2, -0.3); g.add(m); }
+  const p = new THREE.Group(); for (let i = 0; i < 3; i++) { const q = add(p, new THREE.BoxGeometry(0.13, 1.1, 0.025).translate(0, 0.62, 0), M.dark); q.rotation.z = i * Math.PI * 2 / 3; } bake(p); p.position.set(0, 0.15, 4.4); g.add(p); g.userData.prop = p; return g;
+}
+
+/** Netra / Erieye: Embraer airframe with the dorsal beam radar. */
+function netraAir(radar, paf) {
+  const a = new Air(), b = a.b, W = LIV, zw = new Set();
+  body(b, { k: 0.3, seg: 26, step: 0.3, uvR: 1.2, zones: [[-13.2, FN.radomeL], [30, W]], prims: [
+    [[-14.6, 0.03, 0.03, 0.03, -0.42], [-14.3, 0.3, 0.28, 0.28, -0.4], [-13.7, 0.58, 0.56, 0.55, -0.32], [-12.9, 0.86, 0.9, 0.82, -0.16], [-12, 1.05, 1.08, 1.02, -0.04], [-10.8, 1.14, 1.15, 1.14, 0], [5.5, 1.14, 1.15, 1.14, 0], [8.5, 0.98, 0.98, 1.0, 0.12], [11, 0.66, 0.7, 0.74, 0.36], [13.2, 0.28, 0.34, 0.4, 0.62], [13.9, 0.06, 0.08, 0.1, 0.72]],
+    [[-4.4, 0.5, 0.2, 0.1, -0.85], [-2.6, 1.25, 0.4, 0.4, -0.85, 1, 0.8], [1.6, 1.25, 0.4, 0.4, -0.85, 1, 0.8], [3.4, 0.5, 0.2, 0.1, -0.85]]] });
+  both(s => paintPatch(b, 1, 1, (u, v) => [s * (0.035 + u * (0.5 + 0.12 * v)), -13.02 + u * u * 0.22 + v * 0.5], FN.glass, { nu: 8, nv: 6, lift: 0.012 }));
+  if (radar) { const R = FN.radomeL; loft(b, [[-5.7, 0.05, 0.2, 0.2, 2.15], [-5.4, 0.2, 0.36, 0.36, 2.15, 0.6], [2.6, 0.2, 0.36, 0.36, 2.15, 0.6], [2.9, 0.05, 0.2, 0.2, 2.15]], R, { seg: 24 }); for (const z of [-4.4, -2.4, -0.4, 1.6]) both(s => b.tube([s * 0.5, 1.0, z], [s * 0.08, 1.85, z], 0.05, 0.05, W, 8)); }
+  both(s => {
+    paintPatch(b, 0, s, (u, v) => [-12.62 + u * 0.44, 0.3 + v * (0.3 + u * 0.1) + u * 0.04], FN.glass, { nu: 5, nv: 4, lift: 0.012, max: 1.4 }); paintPatch(b, 0, s, (u, v) => [-12.13 + u * 0.34, 0.35 + v * (0.4 - u * 0.12)], FN.glass, { nu: 5, nv: 4, lift: 0.012, max: 1.4 }); for (let i = 0; i < 14; i++) paintPatch(b, 0, s, (u, v) => { const t = u * Math.PI * 2; return [-10 + i * 0.95 + Math.cos(t) * 0.1 * v, 0.42 + Math.sin(t) * 0.14 * v]; }, FN.glass, { nu: 12, nv: 1, lift: 0.01, max: 1.4 });
+    a.wing(s, [[0.7, -0.85, -3.2, 1.9, 0.12], [3.2, -0.62, -0.9, 2.2, 0.11], [9.8, -0.05, 1.6, 2.9, 0.1]], { slat: 0.12, flap: 0.74, breaks: [1.4, 5.6, 9.4] }); a.wing(s, [[9.75, -0.05, 1.7, 2.9, 0.08], [9.95, 0.35, 2.3, 3.1, 0.08], [10.05, 0.95, 2.85, 3.3, 0.07]], { axis: 1, sub: 1 });
+    intake(b, [[5.0, 0.56, 0.56, 0.56, 0.45, 1, 1, 2.0], [5.8, 0.68, 0.68, 0.68, 0.45, 1, 1, 2.0], [7.4, 0.64, 0.64, 0.64, 0.45, 1, 1, 2.0], [9.0, 0.44, 0.44, 0.44, 0.45, 1, 1, 2.0]], W, { s, deep: 0.8 }); b.geo(new THREE.ConeGeometry(0.2, 0.5, 18).rotateX(-Math.PI / 2), FN.greyD, [s * 2, 0.45, 5.55]); b.tube([s * 2, 0.45, 8.7], [s * 2, 0.45, 9.6], 0.36, 0.26, FN.metal, 24);
+    a.wing(s, [[0.8, 0.4, 5.9, 8.2, 0.1], [1.6, 0.45, 6.1, 8.0, 0.1]], { sub: 1 }); a.wing(s, [[0.0, 4.5, 11.5, 13.9, 0.09], [3.8, 4.5, 13.2, 14.35, 0.08]], { flap: 0.7, breaks: [0.3, 3.6] });
+    a.decal(paf ? 'paf' : 'roundel', 0, s, [3.2, 0.1], 1.2, 1.2, { max: 1.4 }); if (!paf) { a.decal('iaf', 0, s, [-6.4, -0.12], 3.2, 0.5, { n: 10, max: 1.4 }); a.decal('iafe', 0, s, [-2.2, -0.12], 3.0, 0.38, { n: 10, max: 1.4 }); }
+  });
+  a.fin([[0, 0.7, 7.6, 13.2, 0.09], [0, 1.6, 9.6, 13.35, 0.09], [0, 4.55, 11.8, 14.0, 0.085]], { flap: 0.72, breaks: [1.6, 4.2] }); both(s => a.decal(paf ? 'pafFlag' : 'flash', 0, s, [12.0, 3.0], 1.2, 0.78, { flip: paf ? s < 0 : s > 0 })); a.nav(10.0, 0.3, 2.4, 0.06); return a.finish(L.netra);
+}
+export const netra = (radar = true, paf = false) => assemble(paf ? 'aew' : 'netra' + radar, () => netraAir(radar, !!paf));
+
 let MK;
+/** Air India One titles and flag, drawn large. */
 function marks() {
-  if (MK) return MK; decals();
-  const dm = t => new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.55, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.DoubleSide, depthWrite: false });
-  const crescent = (c, x, y, r, col, bg) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.fillStyle = bg; c.beginPath(); c.arc(x + r * 0.3, y - r * 0.22, r * 0.84, 0, 7); c.fill(); };
-  const star = (c, x, y, r, col, rot = -Math.PI / 2) => { c.fillStyle = col; c.beginPath(); for (let i = 0; i < 10; i++) { const a = rot + i * Math.PI / 5, q = i % 2 ? r * 0.4 : r; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } c.closePath(); c.fill(); };
-  const G = '#0b5a2a', NAVY = '#1b2a6b';
-  MK = {
-    paf: dm(decalTexture(c => { c.fillStyle = G; c.beginPath(); c.arc(64, 64, 60, 0, 7); c.fill(); crescent(c, 58, 68, 34, '#f4f4f0', G); star(c, 82, 46, 13, '#f4f4f0', -0.5); })),
-    pafFlag: dm(decalTexture((c, w, h) => { c.fillStyle = '#f4f4f0'; c.fillRect(0, 0, w * 0.25, h); c.fillStyle = G; c.fillRect(w * 0.25, 0, w * 0.75, h); crescent(c, w * 0.6, h * 0.54, h * 0.3, '#f4f4f0', G); star(c, w * 0.73, h * 0.36, h * 0.1, '#f4f4f0', -0.5); }, 192, 128)),
-    plaaf: dm(decalTexture((c, w, h) => { c.fillStyle = '#f2c200'; c.fillRect(0, h * 0.36, w, h * 0.28); c.fillStyle = '#c8102e'; c.fillRect(0, h * 0.4, w, h * 0.2); star(c, w / 2, h / 2 + 4, h * 0.48, '#f2c200'); star(c, w / 2, h / 2 + 4, h * 0.4, '#c8102e'); c.fillStyle = '#f2c200'; c.font = `bold ${h * 0.24}px "Microsoft YaHei", "SimHei", "Noto Sans CJK SC", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('八一', w / 2, h / 2 + 8); }, 256, 128)),
-    star: dm(decalTexture((c, w, h) => { star(c, w / 2, h / 2 + 4, h * 0.48, '#f2c200'); star(c, w / 2, h / 2 + 4, h * 0.4, '#c8102e'); c.fillStyle = '#f2c200'; c.font = `bold ${h * 0.24}px "Microsoft YaHei", "SimHei", sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('八一', w / 2, h / 2 + 8); })),
+  if (MK) return MK; const dm = t => new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.45, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, side: THREE.DoubleSide, depthWrite: false }), NAVY = '#1b2a6b';
+  return (MK = {
     flagIN: dm(decalTexture((c, w, h) => { ['#ff9933', '#ffffff', '#138808'].forEach((f, i) => { c.fillStyle = f; c.fillRect(0, i * h / 3, w, h / 3 + 1); }); const r = h / 7.5; c.strokeStyle = '#000080'; c.lineWidth = 2.2; c.beginPath(); c.arc(w / 2, h / 2, r, 0, 7); c.stroke(); c.lineWidth = 0.9; for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; c.beginPath(); c.moveTo(w / 2, h / 2); c.lineTo(w / 2 + Math.cos(a) * r, h / 2 + Math.sin(a) * r); c.stroke(); } }, 192, 128)),
     // "भारत ◯ INDIA" titles in navy; a plain ring stands in the middle
     titles: dm(decalTexture((c, w, h) => { c.fillStyle = NAVY; c.textBaseline = 'middle'; c.font = `600 ${h * 0.7}px "Nirmala UI", "Mangal", "Noto Sans Devanagari", sans-serif`; c.textAlign = 'right'; c.fillText('भारत', w * 0.45, h * 0.56); c.textAlign = 'left'; c.font = `500 ${h * 0.66}px "Segoe UI", "Helvetica Neue", Arial, sans-serif`; c.fillText('INDIA', w * 0.55, h * 0.56); c.lineWidth = h * 0.06; c.strokeStyle = NAVY; c.beginPath(); c.arc(w / 2, h * 0.52, h * 0.27, 0, 7); c.stroke(); c.fillStyle = '#c9a227'; c.beginPath(); c.arc(w / 2, h * 0.52, h * 0.12, 0, 7); c.fill(); }, 1024, 96)),
-  };
-  return MK;
-}
-const decal = (g, m, w, h, pos, s, up = false) => { const geo = new THREE.PlaneGeometry(w, h); if (up) geo.rotateX(-Math.PI / 2); else geo.rotateY(s * Math.PI / 2); const p = new THREE.Mesh(geo, m); p.position.set(...pos); g.add(p); return p; };
-const navLights = (g, x, y, z) => both(s => { const l = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), new THREE.MeshBasicMaterial({ color: s > 0 ? 0x22ff66 : 0xff3322 })); l.position.set(s * x, y, z); g.add(l); });
-const nozzle = (g, u, z, r) => { add(g, cyl(r * 1.15, r, 0.9, 24), M.metal, [0, 0, z]); add(g, new THREE.CircleGeometry(r * 0.95, 22), M.hole, [0, 0, z + 0.44]); const f = flame(5, r * 0.9); f.position.set(0, 0, z + 0.48); g.add(f); u.flames = [f]; };
-Object.assign(M, {
-  paf: skin(0x7b858b, 0x9ba4a9, 0x6a757c), f16: skin(0x6f7a83, 0x9aa3aa, 0x5d6870), plaaf: skin(0x8d99a5, 0xaab4bd, 0x7a8794), j11: skin(0x89939a, 0xaab2b8, 0x76818a),
-  nacelle: mat(0xe9ecef, { roughness: 0.3, metalness: 0.2 }),
-});
-
-/** F-16 Block 52, PAF: chin intake, bubble canopy, blended wing, single fin. */
-export function f16() {
-  const g = new THREE.Group(), u = g.userData, sk = M.f16, mk = marks();
-  add(g, loft([[-7.9, 0.03, 0.03, -0.05], [-7.3, 0.25, 0.27, -0.03], [-6.4, 0.42, 0.45, 0]]), M.radome);
-  add(g, loft([[-6.4, 0.42, 0.45, 0], [-5.2, 0.52, 0.58, 0.05], [-3.6, 0.58, 0.66, 0.08], [-2.0, 0.8, 0.62, 0.05, 0.85], [0, 1.15, 0.55, 0, 0.8], [2.5, 1.15, 0.55, 0, 0.8], [4.6, 0.85, 0.55, 0, 0.9], [6.4, 0.55, 0.52, 0], [7.0, 0.5, 0.5, 0]], 32), sk);
-  add(g, loft([[-3.4, 0.5, 0.36, -0.8, 0.6], [-2.2, 0.52, 0.4, -0.74, 0.65], [0, 0.5, 0.4, -0.62, 0.7], [2.0, 0.35, 0.25, -0.4]], 22), sk); add(g, new THREE.PlaneGeometry(0.95, 0.66), M.hole, [0, -0.8, -3.42]);
-  add(g, loft([[-5.7, 0.04, 0.03, 0.42], [-5.2, 0.28, 0.32, 0.5], [-4.3, 0.36, 0.48, 0.55], [-3.2, 0.32, 0.44, 0.58], [-2.2, 0.15, 0.2, 0.62], [-1.6, 0.05, 0.05, 0.62]], 24), M.glass);
-  add(g, loft([[-2.2, 0.3, 0.3, 0.55], [0, 0.42, 0.36, 0.48], [4, 0.3, 0.28, 0.42], [6.2, 0.15, 0.15, 0.32]], 18), sk);
-  both(s => {
-    add(g, panel([s * 0.95, 0, -1.4, 3.4], [s * 4.8, 0, 2.6, 3.6], 0.04), sk); add(g, panel([s * 0.5, 0.12, -4.6, -1.0], [s * 1.05, 0.05, -1.5, -0.9], 0.02), sk);
-    add(g, panel([s * 1.0, -0.05, 4.9, 7.0], [s * 2.9, -0.12, 6.4, 7.3], 0.04), sk); add(g, panel([s * 0.45, -0.45, 4.6, 5.8], [s * 0.75, -1.05, 5.3, 6.1], 0.04), sk);
-    const m = missileMesh('r73'); m.position.set(s * 4.9, 0, 2.7); g.add(m); const b = missileMesh('r77'); b.position.set(s * 3.3, -0.4, 1.6); g.add(b);
-    decal(g, mk.paf, 0.95, 0.95, [s * 3.2, 0.07, 2.2], s, true); decal(g, mk.paf, 0.95, 0.95, [s * 3.2, -0.07, 2.2], s, true);
-    decal(g, mk.paf, 0.55, 0.55, [s * 0.52, -0.55, -1.4], s); decal(g, mk.pafFlag, 1.1, 0.73, [s * 0.075, 2.2, 5.7], s);
   });
-  add(g, panel([0, 0.6, 3.0, 6.4], [0, 3.6, 5.8, 6.9], 0.05), sk); navLights(g, 4.85, 0, 3.2); nozzle(g, u, 7.3, 0.44);
-  return g;
 }
-/** JF-17 Thunder, PAF: side intakes, long LERX, swept fin. */
-export function jf17() {
-  const g = new THREE.Group(), u = g.userData, sk = M.paf, mk = marks();
-  add(g, loft([[-7.4, 0.03, 0.03, -0.05], [-6.8, 0.24, 0.26, -0.03], [-6.0, 0.4, 0.44, 0]]), M.radome);
-  add(g, loft([[-6.0, 0.4, 0.44, 0], [-4.8, 0.5, 0.56, 0.04], [-3.2, 0.56, 0.64, 0.06], [-1.5, 0.75, 0.62, 0.02, 0.88], [1.5, 0.82, 0.6, 0, 0.88], [4.2, 0.7, 0.56, 0, 0.9], [6.0, 0.5, 0.5, 0], [6.6, 0.46, 0.46, 0]], 32), sk);
-  add(g, loft([[-5.4, 0.04, 0.03, 0.4], [-4.9, 0.27, 0.3, 0.48], [-4.0, 0.35, 0.46, 0.53], [-3.0, 0.31, 0.42, 0.56], [-2.0, 0.14, 0.18, 0.6], [-1.4, 0.04, 0.04, 0.6]], 24), M.glass);
-  add(g, loft([[-2.0, 0.28, 0.3, 0.52], [1, 0.36, 0.34, 0.46], [4.5, 0.25, 0.24, 0.4], [6.0, 0.12, 0.12, 0.3]], 18), sk);
-  both(s => {
-    add(g, loft([[-3.0, 0.2, 0.42, -0.1, 0.8], [-1.8, 0.33, 0.5, -0.1, 0.8], [0.5, 0.3, 0.46, -0.1, 0.85], [2.2, 0.12, 0.2, -0.05]], 22, s * 0.92), sk);
-    add(g, new THREE.PlaneGeometry(0.45, 0.8).rotateY(s * 0.2), M.hole, [s * 0.95, -0.1, -3.02]); add(g, new THREE.SphereGeometry(0.16, 12, 8).scale(1, 1.4, 1.6), sk, [s * 0.78, -0.1, -2.7]);
-    add(g, panel([s * 0.95, -0.05, -0.6, 2.9], [s * 4.6, -0.1, 2.2, 3.1], 0.04), sk); add(g, panel([s * 0.6, 0.04, -4.2, -0.8], [s * 1.0, 0.0, -1.0, -0.6], 0.02), sk);
-    add(g, panel([s * 0.85, 0, 4.4, 6.3], [s * 2.6, -0.05, 5.9, 6.6], 0.04), sk); add(g, panel([s * 0.4, -0.4, 4.6, 5.8], [s * 0.7, -0.95, 5.3, 6.0], 0.04), sk);
-    const m = missileMesh('r73'); m.position.set(s * 4.7, 0, 2.4); g.add(m); const b = missileMesh('r77'); b.position.set(s * 3.0, -0.45, 1.4); g.add(b);
-    decal(g, mk.paf, 0.9, 0.9, [s * 3.0, -0.02, 1.9], s, true); decal(g, mk.paf, 0.9, 0.9, [s * 3.0, -0.18, 1.9], s, true); decal(g, mk.pafFlag, 1.05, 0.7, [s * 0.075, 2.1, 5.4], s);
-  });
-  add(g, panel([0, 0.55, 2.4, 6.2], [0, 3.3, 5.6, 6.6], 0.05), sk); navLights(g, 4.65, -0.1, 2.9); nozzle(g, u, 6.9, 0.42);
-  return g;
-}
-/** J-10C, PLAAF: canard delta, ventral intake, tall fin. */
-export function j10() {
-  const g = new THREE.Group(), u = g.userData, sk = M.plaaf, mk = marks();
-  add(g, loft([[-8.6, 0.03, 0.03, -0.05], [-7.9, 0.27, 0.29, -0.03], [-7.0, 0.48, 0.52, 0.02]]), M.radome);
-  add(g, loft([[-7.0, 0.48, 0.52, 0.02], [-5.5, 0.58, 0.66, 0.06], [-3.5, 0.64, 0.72, 0.06], [-1.5, 0.82, 0.72, 0.02, 0.86], [1.5, 0.88, 0.7, 0, 0.86], [4.5, 0.78, 0.64, 0, 0.9], [6.8, 0.55, 0.55, 0], [7.4, 0.5, 0.5, 0]], 32), sk);
-  add(g, loft([[-3.0, 0.62, 0.45, -0.98, 0.6], [-1.5, 0.62, 0.48, -0.92, 0.65], [1.0, 0.55, 0.45, -0.76, 0.7], [3.0, 0.35, 0.3, -0.45]], 22), sk); add(g, new THREE.PlaneGeometry(1.15, 0.8), M.hole, [0, -0.98, -3.02]);
-  add(g, loft([[-6.4, 0.04, 0.03, 0.5], [-5.8, 0.28, 0.32, 0.58], [-4.9, 0.36, 0.48, 0.62], [-3.8, 0.32, 0.44, 0.64], [-2.8, 0.14, 0.2, 0.66], [-2.2, 0.04, 0.05, 0.66]], 24), M.glass);
-  both(s => {
-    add(g, panel([s * 0.6, 0.3, -5.0, -3.6], [s * 2.5, 0.3, -3.9, -3.4], 0.03), sk); add(g, panel([s * 0.85, -0.1, -2.2, 5.0], [s * 4.9, -0.15, 4.0, 5.1], 0.04), sk);
-    add(g, panel([s * 0.5, -0.5, 4.8, 6.4], [s * 0.9, -1.25, 5.8, 6.6], 0.04), sk);
-    const m = missileMesh('r73'); m.position.set(s * 4.3, -0.4, 3.6); g.add(m); const b = missileMesh('r77'); b.position.set(s * 2.6, -0.5, 2.0); g.add(b);
-    decal(g, mk.plaaf, 1.8, 0.9, [s * 3.1, -0.04, 3.6], s, true); decal(g, mk.plaaf, 1.8, 0.9, [s * 3.1, -0.2, 3.6], s, true); decal(g, mk.star, 0.9, 0.9, [s * 0.08, 2.4, 5.8], s);
-  });
-  add(g, panel([0, 0.6, 2.6, 6.6], [0, 4.0, 5.9, 7.2], 0.05), sk); navLights(g, 4.9, -0.15, 4.4); nozzle(g, u, 7.7, 0.46);
-  return g;
-}
-
-/** Wing Loong style armed drone: slim body, long straight wing, V-tail and a pusher propeller. */
-export function uav() {
-  const g = new THREE.Group(), sk = M.paf, mk = marks();
-  add(g, loft([[-4.6, 0.05, 0.05, 0], [-4.0, 0.42, 0.5, 0.05], [-2.6, 0.55, 0.62, 0.05], [1.5, 0.45, 0.45, 0.05], [4.2, 0.2, 0.2, 0.15]], 20), sk);
-  both(s => { add(g, panel([s * 0.4, 0.15, -0.9, 0.4], [s * 8.5, 0.35, -0.3, 0.3], 0.1), sk); add(g, panel([s * 0.15, 0.25, 3.0, 4.0], [s * 1.6, 1.3, 3.6, 4.2], 0.06), sk);
-    const m = missileMesh('r73'); m.scale.setScalar(0.6); m.position.set(s * 3.2, -0.2, -0.3); g.add(m); decal(g, mk.paf, 0.7, 0.7, [s * 5, 0.4, -0.1], s, true); });
-  const prop = add(g, new THREE.BoxGeometry(2.4, 0.12, 0.05), M.dark, [0, 0.15, 4.35]); g.userData.prop = prop;
-  add(g, new THREE.SphereGeometry(0.42, 12, 8), M.radome, [0, -0.35, -3.0]);
-  return g;
-}
+const decal = (g, m, w, h, pos, s) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h).rotateY(s * Math.PI / 2), m); p.position.set(...pos); g.add(p); return p; };
 /** Fuselage paint for the VVIP 777: white, navy cheatline over a red pinstripe sweeping up at the tail, cabin windows, flight-deck glazing. */
 function aioSkin() {
   const m = mat(0xffffff, { roughness: 0.32, metalness: 0.12 });
@@ -363,27 +278,25 @@ function aioSkin() {
       diffuseColor.rgb = col;`);
   }; m.customProgramCacheKey = () => 'aio'; return m;
 }
+const AIO = aioSkin(), WHITE = livery(0xd9dcde, 0xd2d6d9, 0xd6d9dc, { patch: 0.2, wear: 0.35, bump: 0.5 });
+function b777Air() {
+  const a = new Air(), b = a.b, x = 9.7, y = -2.9;
+  loft(b, [[-10.5, 0.9, 0.5, 0.5, -2.6], [-8, 2.6, 1.3, 1.3, -2.5], [-5, 3.25, 1.75, 1.75, -2.45], [4, 3.3, 1.75, 1.75, -2.4], [9, 2.3, 1.2, 1.2, -2.2], [12, 0.6, 0.4, 0.4, -2.1]], LIV, { seg: 40, step: 0.5 });
+  both(s => {
+    a.wing(s, [[2.6, -1.9, -9.6, 6.6, 0.12], [9.7, -1.0, -4.4, 6.4, 0.11], [29.5, 0.95, 7.9, 11.4, 0.09], [32.4, 1.25, 11.4, 12.9, 0.08]], { slat: 0.1, flap: 0.74, breaks: [4, 9, 20, 29], tip: 0.04, nc: 13 }); a.wing(s, [[1.2, 1.4, 27.2, 33.6, 0.1], [10.8, 2.5, 33.5, 36.0, 0.09]], { flap: 0.7, breaks: [2, 10.4] });
+    intake(b, [[-13.3, 1.78, 1.78, 1.78, y, 1, 1, x], [-12.3, 1.98, 1.98, 1.98, y, 1, 1, x], [-10, 1.98, 1.98, 1.98, y, 1, 1, x], [-7.4, 1.72, 1.72, 1.72, y, 1, 1, x], [-6, 1.5, 1.5, 1.5, y, 1, 1, x]], LIV, { s, deep: 1.0, lip: 0.12, seg: 56 }); b.geo(new THREE.SphereGeometry(0.5, 20, 12), FN.greyD, [s * x, y, -12.4], [0, 0, 0], [1, 1, 1.5]);
+    for (let i = 0; i < 22; i++) b.geo(new THREE.BoxGeometry(1.15, 0.2, 0.02), FN.metal, [s * x + Math.cos(i * 0.2856) * 1.05, y + Math.sin(i * 0.2856) * 1.05, -12.42], [0.6, 0, i * 0.2856]);
+    b.tube([s * x, y, -6.2], [s * x, y - 0.05, -4.4], 1.15, 0.72, FN.metal, 36); b.tube([s * x, y - 0.05, -4.5], [s * x, y - 0.05, -3.2], 0.5, 0.08, FN.metal, 24); b.geo(new THREE.CylinderGeometry(1.46, 1.46, 0.05, 36).rotateX(Math.PI / 2), FN.black, [s * x, y, -6.05]); a.pylon(s, x, -0.9, -2.1, -7.2, 7, 0.5);
+  });
+  a.fin([[0, 2.4, 24.2, 33.6, 0.1], [0, 12.3, 32.5, 36.7, 0.09]], { flap: 0.7, breaks: [3.4, 11.4] }); a.nav(32.4, 1.2, 11.9, 0.09); for (const q of [3.27, -3.27]) a.glow([5, 0.3, 0.15], [0, q, -2], 0.14); return a.finish(WHITE);
+}
 /** Boeing 777-300ER in the VVIP livery: 74 m long, 65 m span, two GE90 engines. Real scale. */
 export function b777() {
-  const g = new THREE.Group(), mk = marks(), W = M.nacelle, F = aioSkin();
-  add(g, loft([[-36.9, 0.05, 0.05, -0.6], [-36.3, 1.0, 0.95, -0.5], [-35.2, 1.8, 1.85, -0.3], [-33.4, 2.5, 2.6, -0.12], [-31, 2.95, 3.05, 0], [-28, 3.1, 3.2, 0], [20, 3.1, 3.2, 0], [26, 2.75, 2.7, 0.45], [31, 1.9, 1.75, 1.1], [35, 0.9, 0.75, 1.7], [36.9, 0.3, 0.3, 1.9]], 40), F);
-  add(g, loft([[-10, 2.2, 1.2, -2.5], [-6, 3.2, 1.75, -2.5], [4, 3.3, 1.75, -2.4], [9, 2.3, 1.2, -2.2], [12, 0.8, 0.5, -2.1]], 24), W);              // wing-body fairing
-  both(s => {
-    add(g, panel([s * 3.0, -1.9, -9.0, 5.5], [s * 32.4, 1.2, 10.0, 12.8], 0.1), W);                                                               // swept wing with raked tip
-    add(g, panel([s * 1.6, 1.4, 27.5, 33.5], [s * 10.8, 2.5, 33.5, 36.0], 0.09), W);
-    const x = s * 9.7, y = -2.9;                                                                                                                  // GE90: 3.9 m nacelle
-    add(g, loft([[-13.2, 1.8, 1.8, y], [-12.6, 1.97, 1.97, y], [-10, 1.97, 1.97, y], [-7, 1.78, 1.78, y - 0.05], [-5.2, 1.25, 1.25, y - 0.1], [-4.0, 0.7, 0.7, y - 0.15]], 30, x), W);
-    add(g, new THREE.TorusGeometry(1.86, 0.12, 8, 32), M.metal, [x, y, -13.2]); add(g, new THREE.CircleGeometry(1.8, 30), M.hole, [x, y, -13.0]);
-    add(g, new THREE.ConeGeometry(0.55, 1.1, 18).rotateX(-Math.PI / 2), M.greyD, [x, y, -13.1]); add(g, new THREE.ConeGeometry(0.6, 1.6, 18).rotateX(Math.PI / 2), M.metal, [x, y - 0.15, -3.2]);
-    add(g, new THREE.BoxGeometry(0.45, 1.1, 7), W, [x, -1.35, -6.2]);
-    const t = decal(g, mk.titles, 20, 1.875, [s * 2.64, 1.78, -12], s); t.geometry.rotateZ(s * 32 * DEG);                                                // भारत ◯ INDIA
-    decal(g, mk.flagIN, 3.2, 2.13, [s * 0.31, 8.2, 32.3], s);                                                                                    // flag on the fin
-  });
-  add(g, panel([0, 2.8, 24.5, 34.0], [0, 12.3, 32.5, 36.5], 0.09), W);
-  navLights(g, 32.4, 1.2, 11.5);
-  for (const y of [3.25, -3.25]) { const b = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a1a })); b.position.set(0, y, -2); g.add(b); }
+  const g = assemble('b777', b777Air), mk = marks(), f = new THREE.Mesh(FUSE(), AIO); f.castShadow = f.receiveShadow = true; g.add(f);
+  both(s => { const t = decal(g, mk.titles, 20, 1.875, [s * 2.64, 1.78, -12], s); t.geometry.rotateZ(s * 32 * DEG); decal(g, mk.flagIN, 3.2, 2.13, [s * 0.36, 8.2, 32.3], s); });
   return g;
 }
+let fuse; const FUSE = () => { if (fuse) return fuse; const b = new Builder(); loft(b, [[-36.9, 0.04, 0.04, 0.04, -0.7], [-36.6, 0.62, 0.55, 0.6, -0.66], [-35.9, 1.3, 1.2, 1.25, -0.5], [-34.8, 1.98, 1.95, 1.95, -0.3], [-33.2, 2.55, 2.65, 2.55, -0.12], [-31, 2.95, 3.05, 3.05, 0], [-28, 3.1, 3.2, 3.2, 0], [20, 3.1, 3.2, 3.2, 0], [26, 2.75, 2.7, 2.7, 0.45], [31, 1.9, 1.75, 1.75, 1.1], [35, 0.9, 0.75, 0.75, 1.7], [36.7, 0.35, 0.35, 0.35, 1.9], [36.9, 0.03, 0.2, 0.2, 1.92]], FN.white, { seg: 56, n: 110 }); return (fuse = b.build()); };
 
 // ---------------------------------------------------------------------------------------------------------------
 // Ground targets and airfield props. Built at real scale around the origin, base on y = 0.
@@ -394,7 +307,7 @@ const GM = {
 };
 HOT.push(GM.olive, GM.tarp, GM.crate, GM.drum, GM.steel, GM.conc, GM.sand);                       // warm in the targeting pod's thermal picture
 const box = (g, w, h, d, m, x, y, z, ry = 0) => { const b = add(g, new THREE.BoxGeometry(w, h, d), m, [x, y + h / 2, z]); b.rotation.y = ry; return b; };
-const person = (g, x, z, m = GM.olive, ry = 0) => { const p = new THREE.Group(); add(p, new THREE.CapsuleGeometry(0.24, 0.9, 4, 8), m, [0, 0.85, 0]); add(p, new THREE.SphereGeometry(0.15, 10, 8), GM.skinM, [0, 1.62, 0]); p.position.set(x, 0, z); p.rotation.y = ry; g.add(p); return p; };
+const person = (g, x, z, m = GM.olive, ry = 0) => { const p = new THREE.Group(); p.add(m === GM.hiviz ? airman(0xb9c832, 0x3c4654, 0x23282c) : airman(0x4f5639, 0x4f5639, 0x3f452e)); p.position.set(x, 0, z); p.rotation.y = ry; g.add(p); return p; };
 function sangarWall(g, r, h, n = 14) { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; if (i === 0) continue; const s = add(g, new THREE.DodecahedronGeometry(0.55 + (i % 3) * 0.12, 0), GM.rock, [Math.cos(a) * r, h * 0.45, Math.sin(a) * r]); s.scale.set(1.4, h, 1); s.rotation.y = -a; } }
 /** One mesh group per ground-target kind. userData.turret (if any) yaws towards the shooter's aim. */
 export function groundModel(kind) {
@@ -407,7 +320,7 @@ export function groundModel(kind) {
   else if (kind === 'aaa') { sangarWall(g, 3.6, 1, 16); const t = new THREE.Group(); t.position.y = 1.1; g.add(t); box(t, 1.4, 0.8, 1.6, GM.olive, 0, 0, 0); for (const s of [-1, 1]) { const b = add(t, cyl(0.06, 0.05, 2.6, 8), GM.steel, [s * 0.28, 1.2, -1.1]); b.rotation.x = -0.75; } person(t, 0.9, 0.5); u.turret = t; }
   else if (kind === 'sam') { person(g, 0, 0, GM.olive); person(g, 1.1, 0.6, GM.olive, 0.6); const tube = add(g, cyl(0.07, 0.07, 1.5, 8), GM.olive, [0.25, 1.55, -0.2]); tube.rotation.x = -0.5; sangarWall(g, 2.4, 0.7, 10); }
   else if (kind === 'helipad') { add(g, new THREE.CircleGeometry(9, 24).rotateX(-Math.PI / 2), GM.conc, [0, 0.05, 0]); }
-  g.traverse(x => { if (x.isMesh) x.castShadow = x.receiveShadow = true; });
+  if (u.turret) bake(u.turret); bake(g); g.traverse(x => { if (x.isMesh) x.castShadow = x.receiveShadow = true; });
   return g;
 }
 /** Burnt-out remains: everything charred and slumped. */
@@ -422,7 +335,7 @@ export function orpProps(eye, base = 'Leh') {
   for (const s of [-0.22, 0.22]) box(lad, 0.06, 3.1, 0.06, GM.hiviz, 0, 0, s); for (let i = 0; i < 8; i++) box(lad, 0.05, 0.05, 0.44, GM.steel, 0, 0.3 + i * 0.36, 0);
   g.userData.crew = [person(g, -3.2, eye[2] + 2.5, GM.hiviz, 0.8), person(g, 2.8, -1, GM.hiviz, -1.2)];
   for (const s of [-1, 1]) box(g, 0.5, 0.25, 0.3, GM.hiviz, s * 2.25, 0, 1.9);
-  g.traverse(x => { if (x.isMesh) x.castShadow = true; });
+  bake(hut); bake(lad); bake(g); g.traverse(x => { if (x.isMesh) x.castShadow = true; });
   return g;
 }
 
@@ -455,13 +368,21 @@ export function animatePilot(p, kind, t) {
   u.body.rotation.x = kind === 'run' ? -0.22 : kind === 'climb' ? 0.1 : 0; u.body.position.y = kind === 'run' ? Math.abs(Math.sin(w)) * 0.07 : 0;
 }
 
-export const buildModel = (t, lo) => ({ flanker: () => flanker(), su30: () => flanker(true, lo), mirage: () => mirage(lo), tejas: () => tejas(lo), netra: () => netra(), vip: () => b777(), f16: () => f16(), aew: () => netra(true, marks().paf), uav: () => uav(), jf17: () => jf17(), j10: () => j10(), j11: () => flanker(false, lo, true) }[t] ?? (() => rafale(lo)))();
+const TYPES = { flanker: () => flanker(), su30: lo => flanker(true, lo), mirage, tejas, netra: () => netra(), vip: () => b777(), f16, aew: () => netra(true, true), uav, jf17, j10, j11: lo => flanker(false, lo, true) };
+let warm = false;
+export function buildModel(t, lo) {
+  if (!warm && globalThis.requestIdleCallback) { warm = true; const q = [...Object.keys(TYPES), 'rafale'], step = () => { const k = q.shift(); if (k) { (TYPES[k] ?? rafale)(); requestIdleCallback(step, { timeout: 4000 }); } }; setTimeout(step, 2500); }   // design the other types while idle, so a new bandit never stalls a frame
+  return (TYPES[t] ?? rafale)(lo);
+}
 
 /** Drive moving parts from state. */
 export function animate(model, s, time) {
-  const u = model.userData; if (u.prop) u.prop.rotation.z = time * 60; if (u.flames) for (const f of u.flames) { f.visible = s.ab > 0.04; f.userData.flame.uniforms.uP.value = s.ab; f.userData.flame.uniforms.uT.value = time; }
-  if (u.gear) { const e = s.gear ?? 0; u.gear.forEach((l, i) => { l.visible = e > 0.02; l.rotation.x = (1 - e) * (i ? 1.5 : -1.5); }); u.light.visible = e > 0.9; }
-  if (u.canards) { const p = s.pitchCmd ?? 0, r = s.rollCmd ?? 0; for (const c of u.canards) c.rotation.x = (p * 14 + (s.gear ?? 0) * 6 + (s.lift ? -18 : 0)) * DEG; for (const e of u.elevons) e.m.rotation.x = (p * -12 + (s.flap ?? 0) * -6 + e.s * r * 14) * DEG; }
-  if (u.stations && s.stores) for (const k in u.stations) u.stations[k].forEach((m, i) => (m.visible = i < (s.stores[k] ?? 0)));
+  const u = model.userData, e = s.gear ?? 0; if (u.prop) u.prop.rotation.z = time * 60; if (u.flames) for (const f of u.flames) { f.visible = s.ab > 0.04; f.userData.flame.uniforms.uP.value = s.ab; f.userData.flame.uniforms.uT.value = time % 100; }
+  if (u.gear) { for (let i = 0; i < u.gear.length; i++) { const l = u.gear[i]; l.visible = e > 0.02; l.rotation.x = (1 - e) * (i ? 1.5 : -1.5); } u.light.visible = e > 0.9; if (u.wells) u.wells.visible = e > 0.02; }
+  const p = s.pitchCmd ?? 0, r = s.rollCmd ?? 0;
+  if (u.canards) for (const c of u.canards) c.rotation.x = (p * 14 + e * 6 + (s.lift ? -18 : 0)) * DEG;
+  if (u.elevons) for (const q of u.elevons) q.m.rotation.x = (p * -12 + (s.flap ?? 0) * -6 + q.s * r * 14) * DEG;
+  if (u.stabs) for (let i = 0; i < u.stabs.length; i++) u.stabs[i].rotation.x = (p * -12 + (i ? -1 : 1) * r * 6) * DEG;
+  if (u.stations && s.stores) for (const k in u.stations) { const L = u.stations[k], n = s.stores[k] ?? 0; for (let i = 0; i < L.length; i++) L[i].visible = i < n; }
   if (u.tanks) for (const t of u.tanks) t.visible = s.tanks > 0;
 }
