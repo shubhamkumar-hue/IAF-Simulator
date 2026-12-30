@@ -41,12 +41,12 @@ The full key list is under Controls in the menu. `]` and `[` change time speed.
 - The LOC and LAC lines are coarse traces from public maps, for the game picture only. They are not authoritative boundaries.
 - Aircraft and missile performance is tuned from public ballpark figures for believable behaviour. It is not manufacturer data.
 - The commit line on the map is a game device. It does not represent any boundary.
-- Aircraft and the airfield are simplified original models. Town buildings and vegetation are procedural.
+- Aircraft and the airfield are original models made by eye, not from drawings; serial numbers are invented. Town buildings and trees are procedural, placed using the satellite image.
 
 ## Sources
 
 - Elevation: Terrain Tiles on AWS (Mapzen/Tilezen), from SRTM, GMTED2010 and ETOPO1. `tools/bake_terrain.py` rebuilds the heightmaps.
-- Ground imagery: Sentinel-2 cloudless 2016, https://s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), licensed CC BY 4.0. Resampled and stitched by `tools/bake_imagery.mjs`.
+- Ground imagery: Sentinel-2 cloudless 2016, https://s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), licensed CC BY 4.0. Stitched by `tools/bake_imagery.mjs`, then cloud-cleaned, de-shaded and colour-graded by `tools/grade_imagery.mjs` into `data/*_alb.jpg`.
 - Three.js, MIT licence, in `vendor/`.
 
 See `docs/ARCHITECTURE.md` for the stack proposal, module map and expansion order.
