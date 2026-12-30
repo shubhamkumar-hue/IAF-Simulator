@@ -8,7 +8,7 @@ npm test           # simulation checks, no browser needed
 node tests/run.mjs flight    # one group: core flight weapons sensors landing sortie replay
 ```
 
-There is nothing to install or build. `npm start` needs Python 3, `npm test` needs Node 20 or later.
+There is nothing to install or build. Both commands need Node 20 or later.
 
 ## Sorties and aircraft
 
