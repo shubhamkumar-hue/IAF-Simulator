@@ -18,7 +18,7 @@ export class Hud {
 
   draw(world, cam, mode, opt) {
     const g = this.g; g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0); g.clearRect(0, 0, this.w, this.h); if (mode === 'map' || mode === 'scene' || opt.hidden) return;
-    this.cam = cam; this.inv = cam.quaternion.clone().conjugate(); this.f = this.h / 2 / Math.tan(cam.fov * DEG / 2); this.fs = clamp(Math.min(this.h, this.w * 1.3) / 52, 11, 17); g.lineWidth = 2; g.lineJoin = 'round'; g.shadowColor = 'rgba(0,14,8,.95)'; g.shadowBlur = 4 * this.dpr;
+    this.cam = cam; this.inv = cam.quaternion.clone().conjugate(); this.f = this.h / 2 / Math.tan(cam.fov * DEG / 2); this.fs = clamp(Math.min(this.h, this.w * 1.3) / 52, 11, 17); g.lineWidth = 2; g.lineJoin = 'round'; g.shadowColor = 'rgba(0,14,8,.95)'; g.shadowBlur = 0; g.shadowOffsetX = g.shadowOffsetY = this.dpr;   // a hard shadow: blurred canvas shadows cost more than the whole 3D scene
     const f = world.fm; nose.set(0, 0, -1).applyQuaternion(f.quat); this.col(G);
     if (mode === 'cockpit') { const n = this.proj(nose), off = Math.acos(clamp(nose.dot(u.set(0, 0, -1).applyQuaternion(cam.quaternion)), -1, 1)) / DEG; this.ladder(f, n); if (off < 21) this.hud(world, n); else this.hmd(world); this.targets(world, true); this.guidance(world); this.alerts(world); }
     else if (mode === 'pod') this.podView(world);

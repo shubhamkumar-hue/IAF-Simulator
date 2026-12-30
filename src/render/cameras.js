@@ -39,7 +39,7 @@ export class CameraRig {
       c.position.copy(v.set(0.8, -1.7, -2.6).applyQuaternion(p.quat)).add(p.pos);
       if (target && !this.pod.manual) { m.lookAt(c.position, target, up); c.quaternion.setFromRotationMatrix(m); }
       else { const h = Math.atan2(-(u.set(0, 0, -1).applyQuaternion(p.quat)).x, -u.z); e.set(this.pod.pitch * DEG, h - this.pod.yaw * DEG, 0, 'YXZ'); c.quaternion.setFromEuler(e); }
-      fov = clamp(target && !this.pod.manual ? (target.y < view.player.pos.y - 800 ? 26000 : 2600) / c.position.distanceTo(target) : 6, 0.05, 12) / this.zoomPod;        // ground targets get a wider field for context near = 8;
+      fov = clamp(target && !this.pod.manual ? (target.y < view.player.pos.y - 800 ? 26000 : 2600) / c.position.distanceTo(target) : 6, 0.05, 12) / this.zoomPod; near = 8;   // ground targets get a wider field for context
     } else if (this.mode === 'scene' && this.scenePos) {
       c.position.copy(this.scenePos); m.lookAt(c.position, this.sceneLook, up); c.quaternion.setFromRotationMatrix(m); fov = 64; near = 0.2;
     } else if (this.mode === 'flyby') {

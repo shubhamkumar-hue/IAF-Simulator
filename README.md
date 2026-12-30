@@ -46,6 +46,7 @@ The full key list is under Controls in the menu. `]` and `[` change time speed.
 ## Sources
 
 - Elevation: Terrain Tiles on AWS (Mapzen/Tilezen), from SRTM, GMTED2010 and ETOPO1. `tools/bake_terrain.py` rebuilds the heightmaps.
+- Ground imagery: Sentinel-2 cloudless 2016, https://s2maps.eu by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016), licensed CC BY 4.0. Resampled and stitched by `tools/bake_imagery.mjs`.
 - Three.js, MIT licence, in `vendor/`.
 
 See `docs/ARCHITECTURE.md` for the stack proposal, module map and expansion order.

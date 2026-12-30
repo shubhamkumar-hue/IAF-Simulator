@@ -18,6 +18,7 @@ import { buildModel, missileMesh, animate, HOT, groundModel, wreck, orpProps, pi
 import { Effects } from './render/effects.js';
 import { CameraRig, VIEWS } from './render/cameras.js';
 import { Cockpit } from './render/cockpit.js';
+import { Post, sunOnScreen, exhaust } from './render/post.js';
 import { MfdPages } from './ui/mfd.js';
 import { Hud } from './ui/hud.js';
 import { TacMap } from './ui/map.js';
@@ -48,7 +49,7 @@ const io = {
 class App {
   constructor(hf) {
     this.hf = hf; const R = (this.r = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: true, powerPreference: 'high-performance' })); R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.0; R.autoClear = false; R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.scene = new THREE.Scene(); this.noise = makeNoise(); this.sky = makeSky(); this.scene.add(this.sky); this.tv = new TerrainView(hf, this.noise); this.scene.add(this.tv.group);
+    this.post = new Post(R); this.scene = new THREE.Scene(); this.noise = makeNoise(); this.sky = makeSky(); this.scene.add(this.sky); this.tv = new TerrainView(hf, this.noise); this.scene.add(this.tv.group);
     this.sun = new THREE.DirectionalLight(0xffffff, 3); this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048); const sc = this.sun.shadow.camera; sc.left = sc.bottom = -26; sc.right = sc.top = 26; sc.near = 1; sc.far = 260; this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.03; this.scene.add(this.sun, this.sun.target); this.hemi = new THREE.HemisphereLight(0x9ec4e0, 0x8a6a48, 1.2); this.scene.add(this.hemi);
     const rand = rng(11), parked = () => { const m = buildModel('tejas', LOADOUTS.light); animate(m, { ab: 0, gear: 1, stores: { astra: 0, asraam: 2 }, tanks: 0 }, 0); return m; };
     this.airfields = hf.bases.map((b, i) => { hf.setBase(b); const a = buildAirbase(hf, rand, parked, { town: i === 0 }); this.scene.add(a.group); return a; }); hf.setBase(hf.bases[0]); this.base = { update: p => this.airfields.forEach(a => a.update(p)) };
@@ -62,9 +63,9 @@ class App {
   applySettings() { this.audio.setVol(cfg.vol); this.audio.voice = cfg.voice; if (!cfg.voice) this.audio.silence(); const lo = cfg.quality === 'low'; this.r.setPixelRatio(lo ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 1.75)); this.tv.detail = lo ? 1.6 : 2.4; this.clouds.visible = true; this.r.shadowMap.enabled = !lo; store.set('cfg', cfg); this.resize?.(); }
   setLight(k) {
     const t = setTime(k); this.sun.color.setRGB(...t.sun); this.sun.intensity = t.power * 1.05; this.hemi.color.setRGB(...t.amb); this.hemi.intensity = 2.1; this.tv.light(); this.sunCol = t.sun;
-    const p = new THREE.PMREMGenerator(this.r), s = new THREE.Scene(), m = makeSky(), ground = new THREE.Mesh(new THREE.CircleGeometry(9, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.145, 0.095) })); m.scale.setScalar(20); m.material.depthTest = false; ground.position.y = -1.2; s.add(m, ground); this.scene.environment?.dispose(); this.scene.environment = p.fromScene(s, 0.02).texture; this.scene.environmentIntensity = 0.75; this.cockpit.scene.environment = this.scene.environment; this.cockpit.scene.environmentIntensity = 0.5; p.dispose();
+    const p = new THREE.PMREMGenerator(this.r), s = new THREE.Scene(), m = makeSky(), ground = new THREE.Mesh(new THREE.CircleGeometry(9, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.145, 0.095) })); m.scale.setScalar(20); m.material.depthTest = false; ground.position.y = -1.2; s.add(m, ground); this.scene.environment?.dispose(); this.scene.environment = p.fromScene(s, 0.02).texture; this.scene.environmentIntensity = 0.75; this.cockpit.scene.environment = this.scene.environment; this.cockpit.scene.environmentIntensity = 0.3; p.dispose();
   }
-  resize() { const w = innerWidth, h = innerHeight; this.w = w; this.h = h; this.r.setSize(w, h, false); const d = Math.min(devicePixelRatio, 2); this.hud?.size(w, h, d); this.map?.size(w, h, d); }
+  resize() { const w = innerWidth, h = innerHeight; this.w = w; this.h = h; this.r.setSize(w, h, false); { const k = this.r.getPixelRatio(); this.post.size(Math.floor(w * k), Math.floor(h * k)); } const d = Math.min(devicePixelRatio, 2); this.hud?.size(w, h, d); this.map?.size(w, h, d); }
 
   // --- Sessions
   newWorld(o) { this.clearModels(); this.fx.reset(); this.hf.setBase(this.hf.bases.find(b => b.key === o.base) ?? this.hf.bases[0]); const H = o.mode === 'history' ? HISTORY[o.mission] ?? HISTORY.batalik : null; const w = new World(this.hf, sector, { airframe: o.airframe, loadout: H ? H.loadout : o.loadout, seed: o.seed ?? (Math.random() * 1e9) | 0, unlimited: o.weapons !== 'real' }); w.mission = new (o.mode === 'history' ? HistoryMission : o.mode === 'ops' || o.mode === 'survival' ? OpsMission : ScrambleMission)(w, o.mode, { difficulty: o.difficulty, start: o.start ?? 'air', mission: o.mission }); if (w.mission.axis.border) Object.assign(this.map, { x: -45000, z: -45000, k: 1 / 230 }); else Object.assign(this.map, { x: 30000, z: 0, k: 1 / 130 }); this.world = w; this.ap = new Autoflight(w); return w; }
@@ -188,11 +189,13 @@ class App {
     let cam = this.rig.update(run ? dt : 0.0001, view, ag?.pos ?? tv?.pos ?? tg?.pos, this.w / this.h);
     if (this.hero) { const a = now / 1000 * 0.05, nar = this.w < 760, fw = q1.copy(P.vel).setY(0).normalize(), rt = q2.set(-fw.z, 0, fw.x); cam.position.copy(P.pos).addScaledVector(fw, 9.5 + Math.sin(a) * 2.5).addScaledVector(rt, 10.5).add(q3.set(0, 3.6 + Math.sin(a * 0.7) * 1.3, 0)); cam.fov = nar ? 62 : 48; cam.near = 1; q3.copy(P.pos); if (nar) q3.y -= 4.2; else q3.addScaledVector(fw, 0.0).add(q4.copy(P.pos).sub(cam.position).cross(q5.set(0, 1, 0)).normalize().multiplyScalar(-4.2)); cam.lookAt(q3); cam.updateProjectionMatrix(); cam.updateMatrixWorld(); }
     this.labels.visible = !this.hero && mode !== 'pod' && mode !== 'scene' && cfg.labels !== false; if (this.labels.visible) for (const sp of this.labels.children) { const d = sp.position.distanceTo(cam.position), r = sp.userData.range; sp.visible = d < r; if (sp.visible) sp.material.opacity = clamp((r - d) / (r * 0.35)) * 0.9; }
-    this.tv.update(mode === 'pod' && ag ? ag.pos : cam.position, now / 1000);                 // the pod looks far away: refine the terrain where it looks this.base.update(cam.position); this.sun.target.position.copy(P.pos); this.sun.position.copy(P.pos).addScaledVector(atmo.uSun.value, 130);
+    this.tv.update(mode === 'pod' && ag ? ag.pos : cam.position, now / 1000);   // the pod looks far away: refine the terrain where it looks
+    this.base.update(cam.position); this.sun.target.position.copy(P.pos); this.sun.position.copy(P.pos).addScaledVector(atmo.uSun.value, 130);
     if (mode !== 'pod' || this.hero) { if (this.flir) { this.flir = false; setFlir(false, this.lit); $('gl').classList.remove('flir'); for (const m of HOT) m.emissive.setRGB(0, 0, 0); } } else if (!this.flir) { this.flir = true; setFlir(true); $('gl').classList.add('flir'); for (const m of HOT) m.emissive.setRGB(0.55, 0.55, 0.55); }
-    this.fx.update(view, this.h * this.r.getPixelRatio() / (2 * Math.tan(cam.fov * DEG / 2)), this.state !== 'replay');
-    const R = this.r; if (mode !== 'map' || this.hero) { R.clear(); R.render(this.scene, cam); }
-    if (this.state === 'fly') this.mfd.update(w, dt); if (inside) { q1.copy(atmo.uSun.value).applyQuaternion(qq.copy(P.quat).conjugate()); R.clearDepth(); this.cockpit.update(this.rig.head, cam.fov, this.w / this.h, q1, this.sunCol, this.state === 'fly' ? w.fm.controls : { pitch: 0, roll: 0, throttle: 0.5 }, this.state === 'fly' ? { gear: w.fm.gear, gearDown: w.fm.gearDown, caution: w.warnings.master, ab: w.fm.ab, launch: w.missiles.some(x => x.target === w.playerEnt), lock: !!w.sensors.stt } : {}, now / 1000); R.render(this.cockpit.scene, this.cockpit.cam); }
+    this.fx.update(view, (cfg.quality === 'low' ? this.h * this.r.getPixelRatio() : this.post.h) / (2 * Math.tan(cam.fov * DEG / 2)), this.state !== 'replay');
+    const R = this.r, hq = cfg.quality !== 'low' && (mode !== 'map' || this.hero); if (mode !== 'map' || this.hero) { if (hq) { this.post.adapt(dt); this.post.begin(); } else R.clear(); R.render(this.scene, cam); }
+    const fresh = this.state === 'fly' && this.mfd.update(w, dt); if (inside) { q1.copy(atmo.uSun.value).applyQuaternion(qq.copy(P.quat).conjugate()); R.clearDepth(); this.cockpit.update(this.rig.head, cam.fov, this.w / this.h, q1, this.sunCol, this.state === 'fly' ? w.fm.controls : { pitch: 0, roll: 0, throttle: 0.5 }, this.state === 'fly' ? { gear: w.fm.gear, gearDown: w.fm.gearDown, caution: w.warnings.master, ab: w.fm.ab, launch: w.missiles.some(x => x.target === w.playerEnt), lock: !!w.sensors.stt } : {}, now / 1000, { power: atmo.uPower.value, fresh }); R.render(this.cockpit.scene, this.cockpit.cam); }
+    if (hq) this.post.end(now / 1000, { plain: this.flir, sun: sunOnScreen(cam, atmo.uSun.value), heat: !inside && !P.crashed && mode !== 'pod' ? exhaust(cam, P.pos, P.quat, P.tail, 0.35 + 0.65 * (P.ab ?? 0)) : null });
     // outside view window: a chase camera drawn into a corner while flying from the cockpit
     const pipOn = inside && this.pip && this.state === 'fly' && !P.crashed; $('pip').hidden = !pipOn;
     if (pipOn) {

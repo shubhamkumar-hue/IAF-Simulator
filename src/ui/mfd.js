@@ -7,7 +7,7 @@ const F = (n, b = '') => `${b} ${n}px "B612 Mono", Menlo, Consolas, monospace`;
 /** The three head-down displays. Each page is a plain canvas, reused by the 3D cockpit and the external-view overlay. */
 export class MfdPages {
   constructor() { this.canvas = {}; this.ctx = {}; for (const k of ['stores', 'radar', 'defence']) { const c = document.createElement('canvas'); c.width = c.height = S; this.canvas[k] = c; this.ctx[k] = c.getContext('2d'); } this.t = 0; }
-  update(w, dt) { this.t -= dt; if (this.t > 0) return; this.t = 0.07; this.radar(w); this.stores(w); this.defence(w); }
+  update(w, dt) { this.t -= dt; if (this.t > 0) return false; this.t = 0.07; this.radar(w); this.stores(w); this.defence(w); return true; }
   begin(k) { const g = this.ctx[k]; g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = C.bg; g.fillRect(0, 0, S, S); g.textBaseline = 'middle'; g.textAlign = 'left'; g.lineWidth = 2; g.setLineDash([]); return g; }
   text(g, s, x, y, c = C.g, n = 20, al = 'left', b = '') { g.fillStyle = c; g.font = F(n, b); g.textAlign = al; g.fillText(s, x, y); }
 
