@@ -17,7 +17,7 @@ export class Post {
     const mk = (u, f) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: VERT, fragmentShader: f, depthTest: false, depthWrite: false });
     // dual filter: five taps down, eight up, wide and smooth for very little work
     this.mDown = mk({ t: { value: null }, px: { value: new THREE.Vector2() }, first: { value: 0 } }, `uniform sampler2D t; uniform vec2 px; uniform float first; varying vec2 vU;
-      vec3 s(vec2 o){ vec3 c = min(texture2D(t, vU + o * px).rgb, vec3(48.0)); if (first > 0.5) { float l = max(c.r, max(c.g, c.b)); c *= smoothstep(0.9, 2.6, l) / (1.0 + l * 0.02); } return c; }
+      vec3 s(vec2 o){ vec3 c = texture2D(t, vU + o * px).rgb; c = all(greaterThanEqual(c, vec3(0.0))) ? min(c, vec3(48.0)) : vec3(0.0);   /* rejects NaN */ if (first > 0.5) { float l = max(c.r, max(c.g, c.b)); c *= smoothstep(0.9, 2.6, l) / (1.0 + l * 0.02); } return c; }
       void main(){ gl_FragColor = vec4((s(vec2(0.0)) * 4.0 + s(vec2(1.0)) + s(vec2(-1.0)) + s(vec2(1.0, -1.0)) + s(vec2(-1.0, 1.0))) / 8.0, 1.0); }`);
     this.mUp = mk({ t: { value: null }, b: { value: null }, px: { value: new THREE.Vector2() }, k: { value: 0.8 } }, `uniform sampler2D t, b; uniform vec2 px; uniform float k; varying vec2 vU; vec3 s(float x, float y){ return texture2D(t, vU + vec2(x, y) * px).rgb; }
       void main(){ vec3 c = (s(-2.0, 0.0) + s(2.0, 0.0) + s(0.0, 2.0) + s(0.0, -2.0) + 2.0 * (s(1.0, 1.0) + s(-1.0, 1.0) + s(1.0, -1.0) + s(-1.0, -1.0))) / 12.0; gl_FragColor = vec4(texture2D(b, vU).rgb + c * k, 1.0); }`);
@@ -56,11 +56,16 @@ export class Post {
     const w = Math.max(8, Math.round(this.cw * this.scale)), h = Math.max(8, Math.round(this.ch * this.scale)); if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.hdr.setSize(w, h);
     for (let i = 0, a = w, b = h; i < LEVELS; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); this.down[i].setSize(a, b); this.up[i]?.setSize(a, b); }
   }
-  /** Drop the internal resolution when frames run late for a while; raise it again when there is clear headroom. */
+  /**
+   * Lower the internal resolution when frames run late, and raise it again when there is headroom. A drop that does not
+   * buy speed is undone: the limit is then the processor or a capped display (on battery, say), and only sharpness is lost.
+   */
   adapt(dt) {
-    if (dt > 0.09) return; this.avg = (this.avg ?? 0.016) * 0.95 + dt * 0.05; this.slow = this.avg > 0.0235 ? this.slow + dt : 0; this.fast = this.avg < 0.0178 ? this.fast + dt : 0;
-    if (this.slow > 1.2 && this.scale > 0.62) { this.scale = Math.max(0.6, this.scale - 0.1); this.slow = 0; this.avg = 0.02; this.capped = this.scale; this.fit(); }
-    else if (this.fast > 12 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.1); this.fast = 0; this.fit(); }
+    if (dt > 0.09) return; this.avg = (this.avg ?? 0.016) * 0.96 + dt * 0.04; this.hold = Math.max(0, (this.hold ?? 0) - dt);
+    if (this.trial) { if ((this.trial.t += dt) < 1.6) return; const { was, from } = this.trial; this.trial = null; if (this.avg > was * 0.93) { this.scale = from; this.hold = 25; this.fit(); } return; }
+    this.slow = this.avg > 0.0215 ? this.slow + dt : 0; this.fast = this.avg < 0.0178 ? this.fast + dt : 0; if (this.hold) return;
+    if (this.slow > 1.2 && this.scale > 0.65) { this.trial = { t: 0, was: this.avg, from: this.scale }; this.scale = Math.max(0.6, this.scale - 0.15); this.slow = 0; this.fit(); }
+    else if (this.fast > 10 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.15); this.fast = 0; this.hold = 5; this.fit(); }
   }
   begin() { this.r.setRenderTarget(this.hdr); this.r.clear(); }
   pass(m, to) { this.quad.material = m; this.r.setRenderTarget(to); this.r.render(this.scene, this.cam); }

@@ -129,7 +129,7 @@ function shadowMaterial(tree) {
       #ifdef TREE
         a *= smoothstep(0.15, 0.6, texture2D(map, vU).a) * 0.9;
       #endif
-        float D = length(vW - cameraPosition); a *= exp(-D * uHaze * 1.6) * (1.0 - 0.35 * vH); gl_FragColor = vec4(uAmb * 0.05, a);
+        float D = length(vW - cameraPosition); a *= exp(-D * 1.7e-5) * (1.0 - 0.35 * vH); gl_FragColor = vec4(uAmb * 0.05, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }` });
